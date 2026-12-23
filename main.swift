@@ -79,7 +79,25 @@ func removeKnownTypos(from vocabulary: inout Vocab) -> Bool {
 let vocabURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/hanswitch/vocab.json")
 let testing = CommandLine.arguments.contains("--test")
-var vocab = testing ? Vocab() : (try? JSONDecoder().decode(Vocab.self, from: Data(contentsOf: vocabURL))) ?? Vocab()
+func loadVocabulary(_ url: URL) -> Vocab? {
+    do { return try JSONDecoder().decode(Vocab.self, from: Data(contentsOf: url)) }
+    catch CocoaError.fileReadNoSuchFile { return Vocab() }
+    catch {
+        print("Cannot read vocabulary. Saving is disabled to preserve the file.")
+        return nil
+    }
+}
+
+let loadedVocabulary = testing ? Vocab() : loadVocabulary(vocabURL)
+var vocab = loadedVocabulary ?? Vocab()
+
+func saveVocabulary() {
+    guard !testing, loadedVocabulary != nil else { return }
+    do {
+        try FileManager.default.createDirectory(at: vocabURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(vocab).write(to: vocabURL, options: .atomic)
+    } catch { print("Could not save vocabulary.") }
+}
 
 /// Unknown English words typed since the last Enter. They count only if the text is sent
 /// without going back to edit it, so a typo fixed later is never learned.
@@ -170,6 +188,7 @@ func isEnglishTransposition(_ lower: String) -> Bool {
 
 /// Notes a word that stayed English, if the dictionary doesn't know it.
 func notePending(_ keys: String) {
+    guard !keys.contains("'") else { return } // Apostrophes already prevent Hangul conversion.
     let lower = keys.lowercased()
     // Vim, tmux and TUI keys, alone or glued to the word typed after them, aren't words:
     // only vim keys (jkj, wq), a doubled first key (ss, ssnotes, qqclear), 3 of a vim motion key in a row
@@ -189,11 +208,7 @@ func countPendingWords() {
         if vocab.counts[w]! >= learnAfter { vocab.learned.insert(w); vocab.counts[w] = nil; log("vocab: learned \(w)") }
     }
     pendingWords = []
-    // counts for typos that never reach 5 stay in the file forever; prune if it grows.
-    if !testing {
-        try? FileManager.default.createDirectory(at: vocabURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(vocab).write(to: vocabURL)
-    }
+    saveVocabulary()
 }
 
 /// You went back to edit (arrows, click, backspace into an earlier word, shortcuts), so any
@@ -254,12 +269,13 @@ func currentSourceID() -> String {
     return Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(src, kTISPropertyInputSourceID)).takeUnretainedValue() as String
 }
 
-func selectSource(_ id: String) {
+@discardableResult
+func selectSource(_ id: String) -> Bool {
     let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
     guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource], let src = list.first else {
-        return print("input source not found: \(id)")
+        return false
     }
-    TISSelectInputSource(src)
+    return TISSelectInputSource(src) == noErr
 }
 
 // MARK: - Typing
@@ -276,32 +292,161 @@ func post(key: CGKeyCode = 0, text: String? = nil) {
     }
 }
 
-/// Keys you type while a retype runs. They are held and sent after it, so they can't mix with it.
-var held: [CGEvent]?
+/// Compare focus without reading the text in the field.
+struct Focus: Equatable {
+    let pid: pid_t
+    let window: CFTypeRef?
+    let field: CFTypeRef?
 
-func releaseHeld() {
-    guard let keys = held else { return }
-    held = nil
-    keys.forEach { $0.post(tap: .cghidEventTap) } // back through the tap, handled as usual
+    static func current() -> Focus? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.03)
+        var window: CFTypeRef?, field: CFTypeRef?
+        let w = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window)
+        let f = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &field)
+        guard w != .cannotComplete, f == .success, field != nil else { return nil }
+        return Focus(pid: pid, window: window, field: field)
+    }
+
+    static func == (a: Focus, b: Focus) -> Bool {
+        func same(_ x: CFTypeRef?, _ y: CFTypeRef?) -> Bool {
+            guard let x, let y else { return x == nil && y == nil }
+            return CFEqual(x, y)
+        }
+        return a.pid == b.pid && same(a.window, b.window) && same(a.field, b.field)
+    }
 }
 
-func retype(eraseCount: Int, with text: String, toKorean: Bool, then end: String) {
-    held = held ?? []
-    // fixed delays (~130ms of held keys); if it ever lags, wait on the source change instead.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { releaseHeld() } // never hold keys for long
-    // Let the end key reach the app first, so the IME commits the word.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-        // Type in ABC: the Korean IME would treat synthetic text as key presses.
-        selectSource(englishID)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            for _ in 0..<eraseCount { post(key: CGKeyCode(kVK_Delete)) }
-            for ch in text + end { post(text: String(ch)) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (toKorean ? 0.05 : 0)) {
-                if toKorean { selectSource(koreanID) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { releaseHeld() }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { log("source after switch: \(currentSourceID())") }
+var active: Retype?
+var undoFocus: Focus?
+
+// macOS can report the new layout briefly, then revert. Check every 20 ms
+// and give each selection 80 ms to take effect before trying again.
+struct LayoutCheck {
+    enum Step { case select, wait, ready, failed }
+    private var matches = 0
+    private var attempts = 0
+    private var cooldown = 0
+
+    mutating func next(matchesTarget: Bool) -> Step {
+        if cooldown > 0 { cooldown -= 1 }
+        if matchesTarget {
+            matches += 1
+            return matches >= 3 ? .ready : .wait
         }
+        matches = 0
+        if cooldown > 0 { return .wait }
+        guard attempts < 3 else { return .failed }
+        attempts += 1
+        cooldown = 4
+        return .select
+    }
+}
+
+/// Each callback belongs to one edit. A late callback cannot release another edit's keys.
+final class Retype {
+    let focus: Focus
+    let originalSource = currentSourceID()
+    var held: [CGEvent] = []
+    var posted = false
+    private var confirmation = LayoutCheck()
+    init(_ focus: Focus) { self.focus = focus }
+
+    func finish(failed: Bool = false) {
+        guard active === self else { return }
+        active = nil
+        if failed {
+            if posted {
+                // Keep undo available. If the layout stays unavailable, pass through
+                // the queued keys in the current layout instead of discarding them.
+                print("Layout switch failed after conversion. Check the keyboard input source.")
+            } else {
+                dropPendingWords("conversion canceled")
+                reset("conversion canceled")
+                // Preflight may have changed the layout. Avoid replaying keys under the wrong one.
+                if currentSourceID() != originalSource {
+                    guard selectSource(originalSource), currentSourceID() == originalSource else { return }
+                }
+            }
+        }
+        // On success, after() just checked focus, then confirm() checked the layout.
+        // Avoid another blocking accessibility call between that check and replay.
+        if failed && !held.isEmpty && Focus.current() != focus { return cancelForFocusChange() }
+        held.forEach { $0.post(tap: .cghidEventTap) }
+        held.removeAll()
+    }
+
+    func after(_ seconds: Double, _ action: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            guard active === self else { return }
+            guard Focus.current() == self.focus else { return cancelForFocusChange() }
+            action()
+        }
+    }
+
+    // Only retry the layout. The text is already on screen.
+    func confirm(_ target: String) {
+        switch confirmation.next(matchesTarget: currentSourceID() == target) {
+        case .ready:
+            finish()
+            return log("source after switch: \(target)")
+        case .failed:
+            return finish(failed: true)
+        case .select:
+            selectSource(target)
+        case .wait:
+            break
+        }
+        after(0.02) { self.confirm(target) }
+    }
+
+    func use(_ id: String, then action: @escaping () -> Void) {
+        if currentSourceID() == id { return action() }
+        guard selectSource(id) else { return finish(failed: true) }
+        func verify(_ remaining: Int) {
+            if currentSourceID() == id { return action() }
+            guard remaining > 0 else { return self.finish(failed: true) }
+            self.after(0.005) { verify(remaining - 1) }
+        }
+        after(0.005) { verify(12) }
+    }
+}
+
+func cancelForFocusChange() {
+    // Never replay buffered keys into a different field.
+    active = nil
+    dropPendingWords("focus changed")
+    reset("focus changed")
+}
+
+func retype(eraseCount: Int, with text: String, toKorean: Bool, then end: String, undoing: Switch? = nil) {
+    if testing {
+        if let undoing { rejected.remember(undoing) }
+        return
+    }
+    guard let focus = Focus.current(), undoing == nil || focus == undoFocus else { return cancelForFocusChange() }
+    let edit = Retype(focus)
+    active = edit
+    undoFocus = focus
+    let target = toKorean ? koreanID : englishID
+
+    func write() {
+        guard Focus.current() == focus else { return cancelForFocusChange() }
+        guard currentSourceID() == englishID else { return edit.finish(failed: true) }
+        for _ in 0..<eraseCount { post(key: CGKeyCode(kVK_Delete)) }
+        for ch in text + end { post(text: String(ch)) }
+        edit.posted = true
+        if let undoing { rejected.remember(undoing) }
+        edit.after(0.03) { edit.confirm(target) }
+    }
+
+    edit.after(1) { edit.finish(failed: true) }
+    // Let the word ending commit the IME composition. Check the destination
+    // before erasing anything, then send synthetic Unicode through ABC.
+    edit.after(0.03) {
+        guard currentSourceID() == edit.originalSource else { return cancelForFocusChange() }
+        edit.use(target) { edit.use(englishID, then: write) }
     }
 }
 
@@ -358,13 +503,14 @@ var startsWithDo = false
 var lastReset = "startup"
 
 let debug = CommandLine.arguments.contains("--debug")
-func log(_ s: String) { if debug { print(s) } }
+func log(_ s: @autoclosure () -> String) { if debug { print(s()) } }
 
 func reset(_ why: String) {
     if !word.isEmpty || !earlier.isEmpty { log("reset by \(why): dropped \(word.keys) earlierWords=\(earlier.count)") }
     word = Word()
     earlier = []
     lastSwitch = nil
+    undoFocus = nil
     startsWithDo = false
     lastReset = why
 }
@@ -385,6 +531,22 @@ func wordEnd(_ code: Int64, shift: Bool) -> String? {
 
 typealias Switch = (keys: String, typed: String, replaced: String, wasKorean: Bool, includesDo: Bool)
 
+// Undo is a temporary hint, scoped to the exact keys and original layout.
+struct Rejections {
+    private var entries: [(keys: String, korean: Bool, until: TimeInterval)] = []
+
+    mutating func remember(_ change: Switch, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if entries.count >= 32 { entries.removeFirst() }
+        entries.append((change.includesDo ? "do " + change.keys : change.keys, change.wasKorean, now + 600))
+    }
+
+    mutating func contains(_ keys: String, korean: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        entries.removeAll { $0.until <= now }
+        return entries.contains { $0.keys == keys && $0.korean == korean }
+    }
+}
+var rejected = Rejections()
+
 /// The last switch, so a backspace right after it can undo it.
 var lastSwitch: Switch?
 
@@ -397,6 +559,10 @@ func onWordEnd(_ end: String) {
     // 애 is valid Korean. Only reconsider it when the next word confirms "do we".
     let includesDo = startsWithDo && koreanMode && keys == "we"
     startsWithDo = false
+    if rejected.contains(includesDo ? "do " + keys : keys, korean: koreanMode) {
+        earlier.append(w)
+        return log("word end: recently undone")
+    }
     if w.keep {
         earlier.append(w)
         if !koreanMode { notePending(keys) }
@@ -413,7 +579,7 @@ func onWordEnd(_ end: String) {
     let typed = includesDo ? "애 " + w.shown : w.shown
     let textToType = includesDo ? "do " + text : text
     if includesDo { earlier[0] = Word(typing: "do", english: true) }
-    print("\(typed) → \(textToType)")
+    log("\(typed) → \(textToType)")
     lastSwitch = (keys, typed, textToType, koreanMode, includesDo)
     // The switched word as it will be on screen: English is plain text, typed Hangul is committed.
     earlier.append(koreanMode ? Word(typing: keys, english: true) : Word(done: [keys]))
@@ -422,12 +588,12 @@ func onWordEnd(_ end: String) {
 
 /// Backspace right after a switch: the backspace removes the end key, we put the typed word back.
 func undo(_ s: Switch) {
-    print("undo: \(s.replaced) → \(s.typed)")
+    log("undo: \(s.replaced) → \(s.typed)")
     earlier.removeLast() // the switched word, which the undo replaces
     if s.includesDo { earlier[0] = Word(done: ["do"]) }
     // Restored Hangul is typed as text, so the IME treats it as committed.
     word = s.wasKorean ? Word(done: [s.keys], keep: true) : Word(typing: s.keys, english: true, keep: true)
-    retype(eraseCount: s.replaced.count, with: s.typed, toKorean: s.wasKorean, then: "")
+    retype(eraseCount: s.replaced.count, with: s.typed, toKorean: s.wasKorean, then: "", undoing: s)
 }
 
 let digitForKeyCode: [Int64: Character] = [29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9"]
@@ -436,7 +602,10 @@ let editKeys: Set<Int> = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownAr
 
 func onEnter() {
     // The word typed right before Enter never hit a word end. Count it if it stays English.
-    if word.english, replacement(keys: word.keys, koreanMode: false) == nil { notePending(word.keys) }
+    if word.english, !rejected.contains(word.keys, korean: false),
+       replacement(keys: word.keys, koreanMode: false) == nil {
+        notePending(word.keys)
+    }
     countPendingWords()
     reset("enter")
 }
@@ -453,7 +622,7 @@ func onBackspace(_ pending: Switch?) {
 }
 
 func handle(_ type: CGEventType, _ event: CGEvent) {
-    guard type == .keyDown else { dropPendingWords("click"); return reset("mouse click") } // cursor may have moved
+    guard type == .keyDown else { cancelForFocusChange(); return } // cursor may have moved
     if event.getIntegerValueField(.eventSourceUserData) == marker { return }
     let code = event.getIntegerValueField(.keyboardEventKeycode)
     let pending = lastSwitch
@@ -472,6 +641,11 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
     let shift = flags.contains(.maskShift)
     if let end = wordEnd(code, shift: shift) { return onWordEnd(end) }
     if code == Int64(kVK_Delete) { return onBackspace(pending) }
+    // Keep the suffix attached so it cannot switch languages on its own.
+    if code == Int64(kVK_ANSI_Quote), !shift, word.english, word.keys.last?.isLetter == true {
+        word.type("'")
+        return
+    }
     if word.isEmpty { word.english = !isKoreanMode() } // the mode of a word's first key decides how it shows
     if !shift, let digit = digitForKeyCode[code] { word.type(digit); return } // local247, 3시
     // "/" at the start of a line is a slash command (/clear), which is English. Switch now: Enter sends it before a word end.
@@ -520,6 +694,35 @@ func test() {
 
     let backspace = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true)!
     backspace.flags = [] // or it picks up keys held on the real keyboard right now
+    let quote = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_Quote), keyDown: true)!
+    quote.flags = []
+    for (prefix, suffix) in [("so", "rov"), ("ko", "zlaydigan"), ("don", "t")] {
+        word = typed(prefix, english: true)
+        handle(.keyDown, quote)
+        precondition(word.keys == prefix + "'", "apostrophe dropped the prefix")
+        suffix.forEach { word.type($0) }
+        onWordEnd(" ")
+        precondition(lastSwitch == nil && earlier.last?.shown == prefix + "'" + suffix)
+        precondition(pendingWords.isEmpty)
+        handle(.keyDown, backspace)
+        for _ in 0...suffix.count { handle(.keyDown, backspace) }
+        precondition(word.keys == prefix && word.english)
+        reset("test")
+    }
+    word = typed("so'rov", english: true)
+    onEnter()
+    precondition(vocab.counts.isEmpty)
+    for initial in [Word(), typed("dkssud"), typed("3", english: true)] {
+        word = initial
+        handle(.keyDown, quote)
+        precondition(word.isEmpty)
+    }
+    word = typed("hello", english: true)
+    quote.flags = .maskShift
+    handle(.keyDown, quote)
+    precondition(word.isEmpty)
+
+    rejected = Rejections()
     word = typed("tha", english: true); earlier = []
     onWordEnd(" ")
     handle(.keyDown, backspace)
@@ -532,11 +735,13 @@ func test() {
     handle(.keyDown, backspace)
     precondition(word.keys == "tha" && word.english) // subsequent Backspace deletes normally
 
+    rejected = Rejections()
     word = typed("tha", english: true); earlier = []
     onWordEnd(".")
     handle(.keyDown, backspace)
     precondition(word == Word(typing: "tha", english: true, keep: true) && earlier.isEmpty)
 
+    rejected = Rejections()
     word = typed("tha", english: true); earlier = []
     onWordEnd(" ")
     let nextKey = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
@@ -547,14 +752,16 @@ func test() {
     handle(.keyDown, backspace)
     precondition(word == Word(done: ["tha"])) // another typed key ends the undo opportunity
 
+    rejected = Rejections()
     word = typed("tha", english: true); earlier = []
     onWordEnd(" ")
     let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
     handle(.leftMouseDown, click)
-    precondition(lastSwitch == nil && earlier.isEmpty && lastReset == "mouse click")
+    precondition(lastSwitch == nil && earlier.isEmpty && lastReset == "focus changed")
     handle(.keyDown, backspace) // must not undo at the new cursor position
     precondition(word.isEmpty)
 
+    rejected = Rejections()
     word = typed("tha", english: true); earlier = []
     onWordEnd(" ")
     let enter = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true)!
@@ -620,6 +827,8 @@ func test() {
     precondition(earlier.map(\.shown) == ["do", "we"])
     handle(.keyDown, backspace)
     precondition(earlier.map(\.shown) == ["애"] && word.shown == "ㅈㄷ" && word.keep)
+    precondition(!rejected.contains("we", korean: true) && rejected.contains("do we", korean: true))
+    rejected = Rejections()
     word = typed("do"); earlier = []
     onWordEnd(" ")
     reset("mouse click")
@@ -680,29 +889,76 @@ func test() {
     }
     precondition(vocab.learned.contains("zup2") && vocab.counts.isEmpty)
     precondition(replacement(keys: "zup2", koreanMode: true) == "zup2") // learned word switches out of Korean
+    reset("test")
+    word = typed("tha", english: true)
+    onWordEnd(" ")
+    handle(.keyDown, backspace)
+    word.type("t")
+    onWordEnd(" ")
+    reset("test")
+    word = typed("tha", english: true)
+    onWordEnd(" ")
+    precondition(lastSwitch == nil && earlier.last?.shown == "tha", "repeated a rejected correction")
+    var history = Rejections()
+    history.remember(("tha", "tha", "솜", false, false), now: 1)
+    precondition(history.contains("tha", korean: false, now: 600))
+    precondition(!history.contains("tha", korean: true, now: 600))
+    precondition(!history.contains("tha", korean: false, now: 601))
+    // A brief match followed by a reversion must not release the next word.
+    var check = LayoutCheck()
+    precondition(check.next(matchesTarget: false) == .select)
+    precondition(check.next(matchesTarget: true) == .wait)
+    precondition(check.next(matchesTarget: false) == .wait)
+    precondition(check.next(matchesTarget: false) == .wait)
+    precondition(check.next(matchesTarget: false) == .select)
+    precondition(check.next(matchesTarget: true) == .wait)
+    precondition(check.next(matchesTarget: true) == .wait)
+    precondition(check.next(matchesTarget: true) == .ready)
+    var unavailable = LayoutCheck()
+    for _ in 0..<3 {
+        precondition(unavailable.next(matchesTarget: false) == .select)
+        for _ in 0..<3 { precondition(unavailable.next(matchesTarget: false) == .wait) }
+    }
+    precondition(unavailable.next(matchesTarget: false) == .failed)
+
+    // A stale timeout must never cancel the next edit or release its buffered keys.
+    let field = Focus(pid: 1, window: nil, field: "field" as CFString)
+    let old = Retype(field), current = Retype(field)
+    active = current
+    current.held.append(backspace)
+    old.finish(failed: true)
+    precondition(active === current && current.held.count == 1)
+    handle(.leftMouseDown, click)
+    precondition(active == nil && lastSwitch == nil && earlier.isEmpty)
     print("all tests passed")
 }
 
 // MARK: - Main
 
-let version = "0.2.15"
+let version = "0.2.18"
+umask(0o077)
 if CommandLine.arguments.contains("--version") { print(version); exit(0) }
 if CommandLine.arguments.contains("--test") { test(); exit(0) }
-if removeKnownTypos(from: &vocab) {
-    try? JSONEncoder().encode(vocab).write(to: vocabURL, options: .atomic)
-}
+if removeKnownTypos(from: &vocab) { saveVocabulary() }
 setvbuf(stdout, nil, _IOLBF, 0) // flush each line, so `| tee` shows the log live
 
-let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.leftMouseDown.rawValue)
+NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+    object: nil, queue: .main) { _ in cancelForFocusChange() }
+
+let mask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+    .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
 var tap: CFMachPort?
 tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                         eventsOfInterest: CGEventMask(mask), callback: { _, type, event, _ in
-    if type == .keyDown, held != nil, event.getIntegerValueField(.eventSourceUserData) != marker, let copy = event.copy() {
-        held!.append(copy)
+    if type == .keyDown, let edit = active, event.getIntegerValueField(.eventSourceUserData) != marker, let copy = event.copy() {
+        edit.held.append(copy)
         return nil
     }
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { log("tap was disabled, re-enabling"); CGEvent.tapEnable(tap: tap!, enable: true) }
-    else { handle(type, event) }
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        cancelForFocusChange()
+        log("tap was disabled, re-enabling")
+        CGEvent.tapEnable(tap: tap!, enable: true)
+    } else { handle(type, event) }
     return Unmanaged.passUnretained(event)
 }, userInfo: nil)
 

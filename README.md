@@ -18,8 +18,8 @@ The terminal may need Accessibility and Input Monitoring permissions. Press Ctrl
 
 ## Privacy and limitations
 
-Hanswitch monitors keyboard input across apps. It prints converted words to the terminal and stores learned words and counts in `~/Library/Application Support/hanswitch/vocab.json`.
+Hanswitch monitors keyboard input across apps. It stores learned words and counts in `~/Library/Application Support/hanswitch/vocab.json`. After you undo a conversion, it remembers that choice for 10 minutes in memory.
 
-The development script `run.sh` stops existing hanswitch processes and enables debug logging. It writes typed words to `debug.log` in plain text. Keep the log and vocabulary private.
+The development script `./run.sh` rebuilds and tests the app, stops existing hanswitch processes, and starts a new one. Debug logging is off by default. Running `./run.sh --debug` prints typed words and saves them in plain text to `debug.log`. Keep the log and vocabulary private.
 
-Conversions simulate Backspace and typing. Changing focus during a conversion can edit the wrong field. Enter sends the last word without converting it.
+Hanswitch checks focus before simulating Backspace and typing. It skips conversions when it cannot identify the focused field. Enter sends the last word without converting it.
