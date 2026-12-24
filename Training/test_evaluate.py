@@ -1,0 +1,26 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from evaluate import replay
+
+
+class ReplayTests(unittest.TestCase):
+    def test_only_word_end_decisions_consume_manual_hint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "example.log"
+            path.write_text("""layout changed: manual #1 from=ko to=en
+context: earlierWords=0
+word: mode=en keys=abc afterEnglish=false
+decision: action=switch reason=sample
+word: mode=en keys=skip afterEnglish=false
+decision: action=keep reason=sample
+reset by enter
+context: earlierWords=1
+word: mode=en keys=abc afterEnglish=true
+decision: action=keep reason=sample
+""")
+            first, second = replay(path)
+            self.assertEqual((first.manual, first.expected, first.line), (True, "switch", 3))
+            self.assertTrue(second.context)
+            self.assertFalse(second.manual)
