@@ -50,3 +50,72 @@ final class RegressionTests: XCTestCase {
 
     func testManualSwitches() { checks.manualSwitches() }
 }
+
+extension RegressionTests {
+    func testNavigationDropsUnsubmittedVocabulary() {
+        for key in [48, 53] {
+            context.pendingWords = ["lumzo"]
+            handle(.keyDown, checks.key(key))
+            context.onEnter()
+            XCTAssertNil(context.vocab.counts["lumzo"])
+        }
+    }
+
+    func testExternalLayoutChangeClearsStaleState() {
+        let saved = trace
+        defer { trace = saved }
+        trace = SourceTrace(source: englishID)
+        context.pendingWords = ["lumzo"]
+        context.word = checks.typed("dk", english: true)
+        context.lastSwitch = ("tha", "tha", "솜", false, false)
+        observeSource(koreanID)
+        XCTAssertTrue(context.word.isEmpty)
+        XCTAssertTrue(context.pendingWords.isEmpty)
+        XCTAssertNil(context.lastSwitch)
+    }
+
+    func testManualSwitchAlreadyVisibleAtShortcut() {
+        let saved = trace
+        defer { trace = saved }
+        let id = currentSourceID()
+        trace = SourceTrace(source: id == englishID ? koreanID : englishID)
+        let space = checks.key(49)
+        space.flags = .maskControl
+        handle(.keyDown, space)
+        XCTAssertEqual(context.manualLayout, id == koreanID)
+        XCTAssertNil(trace.attempt)
+    }
+}
+
+extension RegressionTests {
+    func testUnsupportedLayoutsAndMixedWordsPassThrough() {
+        let saved = trace
+        defer { trace = saved }
+        for id in ["com.apple.keylayout.Dvorak", "com.apple.inputmethod.Korean.3SetKorean"] {
+            trackKey(checks.key(0), id: id)
+            XCTAssertTrue(context.word.isEmpty)
+        }
+        trackKey(checks.key(2), id: englishID)
+        trackKey(checks.key(40), id: englishID)
+        trackKey(checks.key(1), id: koreanID)
+        trackKey(checks.key(1), id: koreanID)
+        XCTAssertTrue(context.word.isEmpty)
+        trackKey(checks.key(49), id: koreanID)
+        trackKey(checks.key(0), id: koreanID)
+        XCTAssertEqual(context.word.keys, "a")
+    }
+
+    func testBackspaceIntoDifferentLayoutSkipsRestOfWord() {
+        let saved = trace
+        defer { trace = saved }
+        trace = SourceTrace(source: englishID)
+        context.earlier = [checks.typed("dkssud")]
+        trackKey(checks.key(51), id: englishID)
+        trackKey(checks.key(0), id: englishID)
+        XCTAssertTrue(context.word.isEmpty)
+        XCTAssertTrue(context.skipUntilBoundary)
+        trackKey(checks.key(49), id: englishID)
+        trackKey(checks.key(0), id: englishID)
+        XCTAssertEqual(context.word.shown, "a")
+    }
+}

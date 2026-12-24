@@ -23,4 +23,4 @@ func selectSource(_ id: String) -> Bool {
     return selected
 }
 
-func isKoreanMode(_ id: String = currentSourceID()) -> Bool { id.hasPrefix("com.apple.inputmethod.Korean") }
+func isKoreanMode(_ id: String = currentSourceID()) -> Bool { id == koreanID }

@@ -39,7 +39,7 @@ extension TypingContext {
     /// Enter: the text went out as typed, so count its unknown words.
     package func countPendingWords() {
         guard !pendingWords.isEmpty else { return }
-        for w in pendingWords {
+        for w in pendingWords where !vocab.learned.contains(w) {
             vocab.counts[w, default: 0] += 1
             log("vocab: \(w) \(vocab.counts[w]!)/\(learnAfter)")
             if vocab.counts[w]! >= learnAfter { vocab.learned.insert(w); vocab.counts[w] = nil; log("vocab: learned \(w)") }

@@ -10,6 +10,7 @@ package struct Edit {
 
 package final class TypingContext {
     package var policy = DetectionPolicy.rules
+    package var skipUntilBoundary = false
     package var manualLayout: Bool? // true for Korean, consumed at the next word boundary
     /// The word being typed.
     package var word = Word()
@@ -49,13 +50,19 @@ package final class TypingContext {
         earlier = []
         lastSwitch = nil
         manualLayout = nil
+        skipUntilBoundary = false
         onReset?()
         startsWithDo = false
         lastReset = why
     }
 
     package func onWordEnd(_ end: String) {
-        let w = word
+        var w = word
+        // The separator commits the last IME syllable, even on a kept or rejected word.
+        if !w.english && !w.typing.isEmpty {
+            w.done.append(w.typing)
+            w.typing = ""
+        }
         let manual = manualLayout == !w.english
         if !w.isEmpty { manualLayout = nil }
         word = Word()

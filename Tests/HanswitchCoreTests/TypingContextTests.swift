@@ -65,6 +65,23 @@ final class TypingContextTests: XCTestCase {
         XCTAssertTrue(context.vocab.counts.isEmpty)
     }
 
+    func testRepeatedWordDoesNotRestartCounterAfterLearning() {
+        let context = makeContext()
+        context.pendingWords = Array(repeating: "lumzo", count: learnAfter + 1)
+        context.countPendingWords()
+        XCTAssertTrue(context.vocab.learned.contains("lumzo"))
+        XCTAssertNil(context.vocab.counts["lumzo"])
+    }
+
+    func testReopenedKoreanWordDeletesCommittedSyllables() {
+        let context = makeContext()
+        context.word = Word(typing: "dkssud")
+        context.onWordEnd(" ")
+        context.onBackspace(nil)
+        context.onBackspace(nil)
+        XCTAssertEqual(context.word.shown, "안")
+    }
+
     func testVocabularyIsIsolatedAndSavedOnlyOnEnter() throws {
         let context = makeContext()
         var saved: [Vocab] = []

@@ -1,7 +1,7 @@
 import Foundation
 import HanswitchCore
 
-let version = "0.2.26"
+let version = "0.2.27"
 let policy: DetectionPolicy = CommandLine.arguments.contains("--rules-only") ? .rules :
     (CommandLine.arguments.contains("--shadow") ? .shadow : .assisted)
 umask(0o077)

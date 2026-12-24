@@ -25,19 +25,28 @@ func wordEnd(_ code: Int64, shift: Bool) -> String? {
 
 let digitForKeyCode: [Int64: Character] = [29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9"]
 /// Arrows, Home, End, Page Up/Down, forward delete: the cursor moves back into earlier text.
-let editKeys: Set<Int> = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ForwardDelete]
+let editKeys: Set<Int> = [kVK_Tab, kVK_Escape, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ForwardDelete]
 
-func handle(_ type: CGEventType, _ event: CGEvent) {
+func handle(_ type: CGEventType, _ event: CGEvent, id: String = currentSourceID()) {
     guard type == .keyDown else { cancelForFocusChange(); return } // cursor may have moved
     if event.getIntegerValueField(.eventSourceUserData) == marker { return }
     let code = event.getIntegerValueField(.keyboardEventKeycode)
-    let pending = context.lastSwitch
-    context.lastSwitch = nil // any key other than an immediate backspace keeps the switch
     let flags = event.flags
     if let shortcut = switchShortcut(code, flags),
        event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-        manualSwitch(shortcut)
+        let interrupted = !context.word.isEmpty || context.skipUntilBoundary
+        context.dropPendingWords("shortcut")
+        context.reset("shortcut")
+        context.skipUntilBoundary = interrupted
+        return manualSwitch(shortcut, id: id)
     }
+    observeSource(id)
+    guard id == englishID || id == koreanID else {
+        context.dropPendingWords("unsupported layout")
+        return context.reset("unsupported layout")
+    }
+    let pending = context.lastSwitch
+    context.lastSwitch = nil // any key other than an immediate backspace keeps the switch
     if code == Int64(kVK_Return) || code == Int64(kVK_ANSI_KeypadEnter) { return context.onEnter() } // also Cmd/Shift+Enter
     if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
         context.dropPendingWords("shortcut") // Cmd+Z, Option+Backspace... may be fixing a typo
@@ -49,6 +58,10 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
     }
     if editKeys.contains(Int(code)) { context.dropPendingWords("cursor moved"); return context.reset("key code \(code)") }
     let shift = flags.contains(.maskShift)
+    if context.skipUntilBoundary {
+        if wordEnd(code, shift: shift) != nil { context.skipUntilBoundary = false }
+        return
+    }
     if let end = wordEnd(code, shift: shift) { return context.onWordEnd(end) }
     if code == Int64(kVK_Delete) { return context.onBackspace(pending) }
     // Keep the suffix attached so it cannot switch languages on its own.
@@ -56,12 +69,7 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
         context.word.type("'")
         return
     }
-    if context.word.isEmpty {
-        // A shortcut can change the layout before its notification reaches us.
-        let id = currentSourceID()
-        observeSource(id)
-        context.word.english = !isKoreanMode(id)
-    }
+    if context.word.isEmpty { context.word.english = id == englishID }
     if !shift, let digit = digitForKeyCode[code] { context.word.type(digit); return } // local247, 3시
     // "/" at the start of a line is a slash command (/clear), which is English. Switch now: Enter sends it before a word end.
     if code == Int64(kVK_ANSI_Slash) && !shift && context.word.isEmpty && context.earlier.isEmpty && isKoreanMode() { selectSource(englishID); log("slash command: switched to English") }
@@ -69,6 +77,17 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
     context.word.type(shift ? Character(letter.uppercased()) : letter)
 }
 
+
+func trackKey(_ event: CGEvent, id: String) {
+    handle(.keyDown, event, id: id)
+    // Backspace can reopen a word written in the other layout. Never extend it
+    // with keys from the current layout or convert a suffix of the mixed word.
+    if !context.word.isEmpty && context.word.english != (id == englishID) {
+        context.dropPendingWords("layout mismatch")
+        context.reset("layout mismatch")
+        context.skipUntilBoundary = true
+    }
+}
 
 func startMonitoring() {
     DistributedNotificationCenter.default().addObserver(
@@ -92,6 +111,10 @@ func startMonitoring() {
             cancelForFocusChange()
             log("tap was disabled, re-enabling")
             CGEvent.tapEnable(tap: tap!, enable: true)
+        } else if type == .keyDown {
+            if event.getIntegerValueField(.eventSourceUserData) != marker {
+                trackKey(event, id: currentSourceID())
+            }
         } else { handle(type, event) }
         return Unmanaged.passUnretained(event)
     }, userInfo: nil)
