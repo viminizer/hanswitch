@@ -11,6 +11,7 @@ struct SelfChecks {
     }
 
     func prepare() {
+        trace = SourceTrace(source: englishID)
         context = TypingContext(isWord: isWord, suggestions: spellingSuggestions, logger: debug ? { print($0) } : nil)
         context.onEdit = { edit in
             if let change = edit.undoing { context.rejected.remember(change) }

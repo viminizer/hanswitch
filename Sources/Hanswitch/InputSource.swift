@@ -15,12 +15,12 @@ func selectSource(_ id: String) -> Bool {
     guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource], let src = list.first else {
         return false
     }
+    let edit = active
     observeSource()
+    guard active === edit else { return false }
     if id != trace.source { trace.automatic = (id, ProcessInfo.processInfo.systemUptime + 0.5) }
     let selected = TISSelectInputSource(src) == noErr
     if !selected { trace.automatic = nil }
     observeSource()
     return selected
 }
-
-func isKoreanMode(_ id: String = currentSourceID()) -> Bool { id == koreanID }

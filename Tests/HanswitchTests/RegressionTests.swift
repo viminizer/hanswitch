@@ -25,10 +25,10 @@ final class RegressionTests: XCTestCase {
     func testFirstKeySeesSwitchBeforeDelayedNotification() {
         let original = trace
         defer { trace = original }
-        let id = currentSourceID()
-        trace = SourceTrace(source: id == englishID ? koreanID : englishID)
+        let id = koreanID
+        trace = SourceTrace(source: englishID)
         trace.attempt = 1
-        handle(.keyDown, checks.key(0))
+        handle(.keyDown, checks.key(0), id: id)
         XCTAssertEqual(trace.source, id)
         XCTAssertNil(trace.attempt)
         XCTAssertEqual(context.manualLayout, id == koreanID)
@@ -77,11 +77,11 @@ extension RegressionTests {
     func testManualSwitchAlreadyVisibleAtShortcut() {
         let saved = trace
         defer { trace = saved }
-        let id = currentSourceID()
-        trace = SourceTrace(source: id == englishID ? koreanID : englishID)
+        let id = koreanID
+        trace = SourceTrace(source: englishID)
         let space = checks.key(49)
         space.flags = .maskControl
-        handle(.keyDown, space)
+        handle(.keyDown, space, id: id)
         XCTAssertEqual(context.manualLayout, id == koreanID)
         XCTAssertNil(trace.attempt)
     }
@@ -95,6 +95,7 @@ extension RegressionTests {
             trackKey(checks.key(0), id: id)
             XCTAssertTrue(context.word.isEmpty)
         }
+        trackKey(checks.key(49), id: englishID)
         trackKey(checks.key(2), id: englishID)
         trackKey(checks.key(40), id: englishID)
         trackKey(checks.key(1), id: koreanID)
@@ -117,5 +118,29 @@ extension RegressionTests {
         trackKey(checks.key(49), id: englishID)
         trackKey(checks.key(0), id: englishID)
         XCTAssertEqual(context.word.shown, "a")
+    }
+}
+
+extension RegressionTests {
+    func testImmediateUndoKeepsRestoredWordWhileLayoutIsChanging() {
+        let saved = trace
+        defer { trace = saved }
+        trace = SourceTrace(source: koreanID)
+        context.word = checks.typed("tha", english: true)
+        context.onWordEnd(" ")
+        trackKey(checks.key(51), id: koreanID)
+        XCTAssertEqual(context.word.shown, "tha")
+        XCTAssertTrue(context.word.keep)
+        XCTAssertFalse(context.skipUntilBoundary)
+    }
+
+    func testUnsupportedInputDoesNotExposeSuffixAfterReturningToABC() {
+        let saved = trace
+        defer { trace = saved }
+        trace = SourceTrace(source: englishID)
+        trackKey(checks.key(0), id: englishID)
+        trackKey(checks.key(1), id: "other")
+        trackKey(checks.key(2), id: englishID)
+        XCTAssertTrue(context.word.isEmpty)
     }
 }

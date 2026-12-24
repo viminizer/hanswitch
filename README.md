@@ -15,6 +15,12 @@ swift run hanswitch
 
 The terminal needs Accessibility and Input Monitoring permissions. Run one instance at a time. Press Control+C to stop. The script `./run.sh` builds and checks the release binary before replacing the running instance.
 
+## When correction is available
+
+Only ABC and 2-Set Korean are supported. Switching layouts in the middle of a word pauses detection until the next separator. Backspace into a word written in another layout also pauses detection. Tab and Escape discard pending vocabulary.
+
+Before editing or undoing a switch, Hanswitch checks the original field, caret position and exact text to replace using macOS Accessibility. It skips the edit if any check fails. Some terminals, including versions of kitty without readable text ranges, cannot support automatic correction. The text check and key delivery are separate macOS operations, so an app moving its own caret during delivery can still interrupt an edit.
+
 ## Privacy
 
 The app monitors keyboard input across applications. Learned vocabulary stays in `~/Library/Application Support/hanswitch/vocab.json`. Recent undos remain in memory for ten minutes.

@@ -1,7 +1,7 @@
 import Foundation
 import HanswitchCore
 
-let version = "0.2.27"
+let version = "0.2.28"
 let policy: DetectionPolicy = CommandLine.arguments.contains("--rules-only") ? .rules :
     (CommandLine.arguments.contains("--shadow") ? .shadow : .assisted)
 umask(0o077)
@@ -16,7 +16,11 @@ if var saved = loadVocabulary(vocabURL) {
 }
 context.policy = policy
 context.onEdit = retype
-context.onReset = { undoFocus = nil }
+context.onReset = {
+    wordAnchor = nil
+    previousAnchor = nil
+    undoAnchor = nil
+}
 setvbuf(stdout, nil, _IOLBF, 0)
 startMonitoring()
 print("hanswitch \(version) running. Ctrl+C to stop.")

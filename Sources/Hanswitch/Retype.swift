@@ -7,17 +7,21 @@ import HanswitchCore
 let marker: Int64 = 0x48414E // tags our own events so the tap ignores them
 let source = CGEventSource(stateID: .hidSystemState)
 
-func post(key: CGKeyCode = 0, text: String? = nil) {
+func post(to pid: pid_t, key: CGKeyCode = 0, text: String? = nil) {
     for down in [true, false] {
         let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)!
         if let text { e.keyboardSetUnicodeString(stringLength: text.utf16.count, unicodeString: Array(text.utf16)) }
         e.setIntegerValueField(.eventSourceUserData, value: marker)
-        e.post(tap: .cghidEventTap)
+        e.postToPid(pid)
     }
 }
 
 var active: Retype?
-var undoFocus: Focus?
+// A canceled press must not send a stray release to another field.
+var canceledKeys: Set<Int64> = []
+var wordAnchor: TextAnchor?
+var previousAnchor: TextAnchor?
+var undoAnchor: TextAnchor?
 
 // macOS can report the new layout briefly, then revert. Check every 20 ms
 // and give each selection 80 ms to take effect before trying again.
@@ -47,9 +51,45 @@ final class Retype {
     let focus: Focus
     let originalSource = currentSourceID()
     var held: [CGEvent] = []
+    private var pressed: Set<Int64> = []
     var posted = false
     private var confirmation = LayoutCheck()
     init(_ focus: Focus) { self.focus = focus }
+
+    func hold(_ event: CGEvent) -> Bool {
+        let key = event.getIntegerValueField(.keyboardEventKeycode)
+        if event.type == .keyUp {
+            // A release for a key held before this edit belongs to the app.
+            guard pressed.remove(key) != nil else { return false }
+        } else if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+            pressed.insert(key)
+        }
+        held.append(event.copy() ?? event)
+        return true
+    }
+
+    func drain(to destination: Focus?, beforeClick: Bool = false, send: (CGEvent) -> Void) {
+        if destination == focus {
+            held.forEach(send)
+            if beforeClick {
+                // Finish open presses before the click redirects subsequent releases.
+                for key in pressed {
+                    if let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) {
+                        send(up)
+                    }
+                }
+            }
+        }
+        if destination != focus || beforeClick { canceledKeys.formUnion(pressed) }
+        held.removeAll()
+        pressed.removeAll()
+    }
+
+    func cancelForLayoutChange() {
+        guard active === self else { return }
+        active = nil
+        drain(to: Focus.current()) { $0.post(tap: .cghidEventTap) }
+    }
 
     func finish(failed: Bool = false) {
         guard active === self else { return }
@@ -64,15 +104,17 @@ final class Retype {
                 context.reset("conversion canceled")
                 // Preflight may have changed the layout. Avoid replaying keys under the wrong one.
                 if currentSourceID() != originalSource {
-                    guard selectSource(originalSource), currentSourceID() == originalSource else { return }
+                    if !selectSource(originalSource) || currentSourceID() != originalSource {
+                        log("layout restore failed, releasing held keys in current layout")
+                    }
                 }
             }
         }
         // On success, after() just checked focus, then confirm() checked the layout.
         // Avoid another blocking accessibility call between that check and replay.
-        if failed && !held.isEmpty && Focus.current() != focus { return cancelForFocusChange() }
-        held.forEach { $0.post(tap: .cghidEventTap) }
-        held.removeAll()
+        let destination = failed && !held.isEmpty ? Focus.current() : focus
+        drain(to: destination) { $0.post(tap: .cghidEventTap) }
+        if destination != focus { cancelForFocusChange() }
     }
 
     func after(_ seconds: Double, _ action: @escaping () -> Void) {
@@ -101,7 +143,7 @@ final class Retype {
 
     func use(_ id: String, then action: @escaping () -> Void) {
         if currentSourceID() == id { return action() }
-        guard selectSource(id) else { return finish(failed: true) }
+        guard active === self, selectSource(id) else { return finish(failed: true) }
         func verify(_ remaining: Int) {
             if currentSourceID() == id { return action() }
             guard remaining > 0 else { return self.finish(failed: true) }
@@ -113,23 +155,30 @@ final class Retype {
 
 func cancelForFocusChange() {
     // Never replay buffered keys into a different field.
+    active?.drain(to: nil) { _ in }
     active = nil
     context.dropPendingWords("focus changed")
     context.reset("focus changed")
 }
 
 func retype(_ request: Edit) {
-    guard let focus = Focus.current(), request.undoing == nil || focus == undoFocus else { return cancelForFocusChange() }
-    let edit = Retype(focus)
+    let phrase = context.lastSwitch?.includesDo == true
+    let start = request.undoing != nil ? undoAnchor : (phrase ? previousAnchor : wordAnchor)
+    guard let start, start.focus == Focus.current(),
+          !phrase || wordAnchor?.focus == start.focus else {
+        return cancelForFocusChange()
+    }
+    let edit = Retype(start.focus)
     active = edit
-    undoFocus = focus
+    undoAnchor = request.undoing == nil ? start : nil
     let target = request.toKorean ? koreanID : englishID
 
     func write() {
-        guard Focus.current() == focus else { return cancelForFocusChange() }
-        guard currentSourceID() == englishID else { return edit.finish(failed: true) }
-        for _ in 0..<request.eraseCount { post(key: CGKeyCode(kVK_Delete)) }
-        for ch in request.text + request.end { post(text: String(ch)) }
+        guard active === edit, currentSourceID() == englishID, start.verified(request.original) else {
+            return edit.finish(failed: true)
+        }
+        for _ in 0..<request.eraseCount { post(to: start.focus.pid, key: CGKeyCode(kVK_Delete)) }
+        for ch in request.text + request.end { post(to: start.focus.pid, text: String(ch)) }
         edit.posted = true
         if let undoing = request.undoing { context.rejected.remember(undoing) }
         edit.after(0.03) { edit.confirm(target) }
@@ -139,7 +188,10 @@ func retype(_ request: Edit) {
     // Let the word ending commit the IME composition. Check the destination
     // before erasing anything, then send synthetic Unicode through ABC.
     edit.after(0.03) {
-        guard currentSourceID() == edit.originalSource else { return cancelForFocusChange() }
+        observeSource()
+        guard active === edit, currentSourceID() == edit.originalSource, start.verified(request.original) else {
+            return edit.finish(failed: true)
+        }
         edit.use(target) { edit.use(englishID, then: write) }
     }
 }

@@ -38,6 +38,7 @@ func observeSource(_ id: String = currentSourceID()) {
     if let message = trace.changed(to: id, now: ProcessInfo.processInfo.systemUptime) {
         let manual = attempt != nil && trace.attempt == nil
         if manual || trace.externalAt != nil {
+            active?.cancelForLayoutChange()
             let interrupted = !context.word.isEmpty || context.skipUntilBoundary
             context.dropPendingWords("layout changed")
             context.reset("layout changed")

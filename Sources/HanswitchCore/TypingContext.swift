@@ -1,7 +1,8 @@
 import Foundation
 
 package struct Edit {
-    package let eraseCount: Int
+    package let original: String
+    package var eraseCount: Int { original.count }
     package let text: String
     package let toKorean: Bool
     package let end: String
@@ -99,7 +100,7 @@ package final class TypingContext {
         lastSwitch = (keys, typed, textToType, koreanMode, includesDo)
         // The switched word as it will be on screen: English is plain text, typed Hangul is committed.
         earlier.append(koreanMode ? Word(typing: keys, english: true) : Word(done: [keys]))
-        onEdit?(Edit(eraseCount: typed.count + 1, text: textToType, toKorean: !koreanMode, end: end, undoing: nil))
+        onEdit?(Edit(original: typed + end, text: textToType, toKorean: !koreanMode, end: end, undoing: nil))
     }
 
     /// Backspace right after a switch: the backspace removes the end key, we put the typed word back.
@@ -109,7 +110,7 @@ package final class TypingContext {
         if s.includesDo { earlier[0] = Word(done: ["do"]) }
         // Restored Hangul is typed as text, so the IME treats it as committed.
         word = s.wasKorean ? Word(done: [s.keys], keep: true) : Word(typing: s.keys, english: true, keep: true)
-        onEdit?(Edit(eraseCount: s.replaced.count, text: s.typed, toKorean: s.wasKorean, end: "", undoing: s))
+        onEdit?(Edit(original: s.replaced, text: s.typed, toKorean: s.wasKorean, end: "", undoing: s))
     }
 
     package func onEnter() {

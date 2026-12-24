@@ -27,7 +27,7 @@ let digitForKeyCode: [Int64: Character] = [29: "0", 18: "1", 19: "2", 20: "3", 2
 /// Arrows, Home, End, Page Up/Down, forward delete: the cursor moves back into earlier text.
 let editKeys: Set<Int> = [kVK_Tab, kVK_Escape, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ForwardDelete]
 
-func handle(_ type: CGEventType, _ event: CGEvent, id: String = currentSourceID()) {
+func handle(_ type: CGEventType, _ event: CGEvent, id: String = trace.source) {
     guard type == .keyDown else { cancelForFocusChange(); return } // cursor may have moved
     if event.getIntegerValueField(.eventSourceUserData) == marker { return }
     let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -43,7 +43,10 @@ func handle(_ type: CGEventType, _ event: CGEvent, id: String = currentSourceID(
     observeSource(id)
     guard id == englishID || id == koreanID else {
         context.dropPendingWords("unsupported layout")
-        return context.reset("unsupported layout")
+        context.reset("unsupported layout")
+        context.skipUntilBoundary = wordEnd(code, shift: flags.contains(.maskShift)) == nil
+            && !editKeys.contains(Int(code)) && code != Int64(kVK_Return) && code != Int64(kVK_ANSI_KeypadEnter)
+        return
     }
     let pending = context.lastSwitch
     context.lastSwitch = nil // any key other than an immediate backspace keeps the switch
@@ -53,7 +56,7 @@ func handle(_ type: CGEventType, _ event: CGEvent, id: String = currentSourceID(
         if code == Int64(kVK_Delete) { log("word delete: \(flags.contains(.maskControl) ? "ctrl" : flags.contains(.maskAlternate) ? "option" : "cmd")+backspace") }
         // tmux prefix: the keys after it are tmux commands (Ctrl+F s s), which only work in English.
         // We stay in English after; typing Korean switches back on its own.
-        if code == Int64(kVK_ANSI_F) && flags.contains(.maskControl) && isKoreanMode() { selectSource(englishID); log("tmux prefix: switched to English") }
+        if code == Int64(kVK_ANSI_F) && flags.contains(.maskControl) && id == koreanID { selectSource(englishID); log("tmux prefix: switched to English") }
         return context.reset("shortcut")
     }
     if editKeys.contains(Int(code)) { context.dropPendingWords("cursor moved"); return context.reset("key code \(code)") }
@@ -72,14 +75,28 @@ func handle(_ type: CGEventType, _ event: CGEvent, id: String = currentSourceID(
     if context.word.isEmpty { context.word.english = id == englishID }
     if !shift, let digit = digitForKeyCode[code] { context.word.type(digit); return } // local247, 3시
     // "/" at the start of a line is a slash command (/clear), which is English. Switch now: Enter sends it before a word end.
-    if code == Int64(kVK_ANSI_Slash) && !shift && context.word.isEmpty && context.earlier.isEmpty && isKoreanMode() { selectSource(englishID); log("slash command: switched to English") }
+    if code == Int64(kVK_ANSI_Slash) && !shift && context.word.isEmpty && context.earlier.isEmpty && id == koreanID { selectSource(englishID); log("slash command: switched to English") }
     guard let letter = letterForKeyCode[code] else { return context.reset("key code \(code)") } // Esc, Tab, symbols...
     context.word.type(shift ? Character(letter.uppercased()) : letter)
 }
 
 
 func trackKey(_ event: CGEvent, id: String) {
+    let starting = context.word.isEmpty
+    let deleting = event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Delete)
+    let undoing = deleting && context.lastSwitch != nil
+    let restoredAnchor = undoAnchor
     handle(.keyDown, event, id: id)
+    // An undo restores the word before the asynchronous layout change finishes.
+    if undoing && context.word.keep {
+        wordAnchor = restoredAnchor
+        return
+    }
+    // The tap has not yet forwarded the first key to the focused application.
+    if starting && !context.word.isEmpty {
+        previousAnchor = wordAnchor
+        wordAnchor = deleting ? nil : TextAnchor.current()
+    }
     // Backspace can reopen a word written in the other layout. Never extend it
     // with keys from the current layout or convert a suffix of the mixed word.
     if !context.word.isEmpty && context.word.english != (id == englishID) {
@@ -87,6 +104,19 @@ func trackKey(_ event: CGEvent, id: String) {
         context.reset("layout mismatch")
         context.skipUntilBoundary = true
     }
+}
+
+func interceptKey(_ event: CGEvent) -> Bool {
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    if canceledKeys.contains(key) {
+        if event.type == .keyUp {
+            canceledKeys.remove(key)
+            return true
+        }
+        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+        canceledKeys.remove(key)
+    }
+    return active?.hold(event) == true
 }
 
 func startMonitoring() {
@@ -99,23 +129,26 @@ func startMonitoring() {
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
         object: nil, queue: .main) { _ in cancelForFocusChange() }
 
-    let mask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+    let mask = [CGEventType.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                            eventsOfInterest: CGEventMask(mask), callback: { _, type, event, _ in
-        if type == .keyDown, let edit = active, event.getIntegerValueField(.eventSourceUserData) != marker, let copy = event.copy() {
-            edit.held.append(copy)
-            return nil
-        }
+                            eventsOfInterest: CGEventMask(mask), callback: { proxy, type, event, _ in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             cancelForFocusChange()
             log("tap was disabled, re-enabling")
             CGEvent.tapEnable(tap: tap!, enable: true)
-        } else if type == .keyDown {
+        } else if type == .keyDown || type == .keyUp {
             if event.getIntegerValueField(.eventSourceUserData) != marker {
-                trackKey(event, id: currentSourceID())
+                if interceptKey(event) { return nil }
+                if type == .keyDown { trackKey(event, id: currentSourceID()) }
             }
-        } else { handle(type, event) }
+        } else {
+            // These events enter the stream before the click moves the caret.
+            if let edit = active, !edit.held.isEmpty {
+                edit.drain(to: Focus.current(), beforeClick: true) { $0.tapPostEvent(proxy) }
+            }
+            cancelForFocusChange()
+        }
         return Unmanaged.passUnretained(event)
     }, userInfo: nil)
 
