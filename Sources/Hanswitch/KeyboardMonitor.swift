@@ -83,7 +83,13 @@ func handle(_ type: CGEventType, _ event: CGEvent, id: String = trace.source) {
 
 func trackKey(_ event: CGEvent, id: String) {
     let starting = context.word.isEmpty
-    let deleting = event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Delete)
+    let code = event.getIntegerValueField(.keyboardEventKeycode)
+    let deleting = code == Int64(kVK_Delete)
+    // A terminal program can bind modified separators and Backspace to other actions.
+    if wordAnchor?.kittyPlaceholder == true && event.flags.contains(.maskShift)
+        && (deleting || code == Int64(kVK_Space)) {
+        return skipKittyWord()
+    }
     let undoing = deleting && context.lastSwitch != nil
     let restoredAnchor = undoAnchor
     handle(.keyDown, event, id: id)
@@ -97,6 +103,9 @@ func trackKey(_ event: CGEvent, id: String) {
         previousAnchor = wordAnchor
         wordAnchor = deleting ? nil : TextAnchor.current()
     }
+    if !context.word.isEmpty && wordAnchor?.kittyPlaceholder == true && event.flags.contains(.maskAlphaShift) {
+        return skipKittyWord()
+    }
     // Backspace can reopen a word written in the other layout. Never extend it
     // with keys from the current layout or convert a suffix of the mixed word.
     if !context.word.isEmpty && context.word.english != (id == englishID) {
@@ -104,6 +113,12 @@ func trackKey(_ event: CGEvent, id: String) {
         context.reset("layout mismatch")
         context.skipUntilBoundary = true
     }
+}
+
+private func skipKittyWord() {
+    context.dropPendingWords("modified terminal input")
+    context.reset("modified terminal input")
+    context.skipUntilBoundary = true
 }
 
 func interceptKey(_ event: CGEvent) -> Bool {

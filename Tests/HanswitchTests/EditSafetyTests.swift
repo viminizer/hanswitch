@@ -85,3 +85,51 @@ extension EditSafetyTests {
         XCTAssertTrue(interceptKey(key(1, down: false)))
     }
 }
+
+extension EditSafetyTests {
+    func testKittyCanCorrectAndUndoWithItsPlaceholderCaret() {
+        let terminal = Focus(pid: 1, window: "window" as CFString, field: "terminal" as CFString)
+        let start = TextAnchor(focus: terminal, offset: 0, kittyPlaceholder: true)
+        for candidate in ["dkssud ", "안녕", "ㅗ디ㅣㅐ ", "hello"] {
+            XCTAssertTrue(start.matches(candidate, at: start) { _ in
+                XCTFail("Requested inaccessible terminal text")
+                return nil
+            })
+        }
+    }
+}
+
+extension EditSafetyTests {
+    func testKittyFallbackRequiresSameWindowAndUnchangedPlaceholder() {
+        let terminal = Focus(pid: 1, window: "one" as CFString, field: "terminal" as CFString)
+        let start = TextAnchor(focus: terminal, offset: 0, kittyPlaceholder: true)
+        let otherWindow = Focus(pid: 1, window: "two" as CFString, field: terminal.field)
+        let plain = TextAnchor(focus: terminal, offset: 0)
+        XCTAssertFalse(terminal.hasKittyPlaceholder())
+        XCTAssertFalse(plain.matches("hello ", at: plain) { _ in nil })
+        XCTAssertFalse(plain.matches("hello ", at: start) { _ in nil })
+        for current in [nil, plain, TextAnchor(focus: terminal, offset: 6),
+                        TextAnchor(focus: otherWindow, offset: 0, kittyPlaceholder: true),
+                        TextAnchor(focus: other, offset: 0, kittyPlaceholder: true)] {
+            XCTAssertFalse(start.matches("hello ", at: current) { _ in nil })
+        }
+    }
+}
+
+extension EditSafetyTests {
+    func testKittySkipsAmbiguousModifiedInput() {
+        let checks = SelfChecks { message, file, line in XCTFail(message, file: file, line: line) }
+        defer { wordAnchor = nil }
+        for (code, flags) in [(49, CGEventFlags.maskShift), (51, .maskShift), (0, .maskAlphaShift)] {
+            checks.prepare()
+            context.word = checks.typed("dkssud", english: true)
+            wordAnchor = TextAnchor(focus: original, offset: 0, kittyPlaceholder: true)
+            let event = checks.key(code)
+            event.flags = flags
+            trackKey(event, id: englishID)
+            XCTAssertNil(context.lastSwitch)
+            XCTAssertTrue(context.word.isEmpty)
+            XCTAssertTrue(context.skipUntilBoundary)
+        }
+    }
+}

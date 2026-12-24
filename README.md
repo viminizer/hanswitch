@@ -19,7 +19,11 @@ The terminal needs Accessibility and Input Monitoring permissions. Run one insta
 
 Only ABC and 2-Set Korean are supported. Switching layouts in the middle of a word pauses detection until the next separator. Backspace into a word written in another layout also pauses detection. Tab and Escape discard pending vocabulary.
 
-Before editing or undoing a switch, Hanswitch checks the original field, caret position and exact text to replace using macOS Accessibility. It skips the edit if any check fails. Some terminals, including versions of kitty without readable text ranges, cannot support automatic correction. The text check and key delivery are separate macOS operations, so an app moving its own caret during delivery can still interrupt an edit.
+Before editing or undoing a switch, Hanswitch checks the original field, caret position and exact text to replace using macOS Accessibility. It skips the edit if any check fails. The text check and key delivery are separate macOS operations, so an app moving its own caret during delivery can still interrupt an edit.
+
+### Kitty
+
+Kitty can report an empty terminal view with a fixed caret and no readable text range. Only in that view, Hanswitch uses the tracked keystrokes for correction and immediate undo. It checks that the same kitty process, window and field still have focus and that the layout is supported. It cannot detect a program rewriting the line or moving the cursor independently. It does not read terminal output or require remote control.
 
 ## Privacy
 
