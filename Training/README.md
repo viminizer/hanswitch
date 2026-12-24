@@ -43,3 +43,21 @@ The Korean score describes the key sequence, not the user's intent. The existing
 The development policy protects an unrecognized Korean candidate below 0.2, or 0.35 in English context. It protects well-formed Korean above 0.95. For the first word after a confirmed manual switch, it requires a Korean score of at least 0.9 to override English, or at most 0.2 to override Korean for a well-formed word. These are decision thresholds, not calibrated accuracy figures.
 
 Use `--policy shadow` to run both detectors while retaining the rule decision. Only the assisted policy can use the model's recommendation to change a word.
+
+## Local comparison
+
+With the same release build, run both policies on the same sample.
+
+```sh
+python3 Training/evaluate.py --split test --size 5000 --policy rules-only
+python3 Training/evaluate.py --split test --size 5000 --policy assisted
+```
+
+| Starting layout | Policy | Unwanted switches out of 5,000 | Missed switches out of 5,000 |
+|---|---|---:|---:|
+| ABC | Rules | 9 | 120 |
+| ABC | Assisted | 4 | 120 |
+| 2-Set Korean | Rules | 5 | 321 |
+| 2-Set Korean | Assisted | 1 | 321 |
+
+The 95th percentile decision time for the combined sample was 5.02 ms with rules and 4.91 ms with assistance. Run-to-run timing and macOS spelling results vary. The sample contains repeated words and does not cover the cost of retyping. Test manual switches, immediate undo and edited words separately with `swift test`.

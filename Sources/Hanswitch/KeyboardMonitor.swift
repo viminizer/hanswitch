@@ -56,7 +56,12 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
         context.word.type("'")
         return
     }
-    if context.word.isEmpty { context.word.english = !isKoreanMode() } // the mode of a word's first key decides how it shows
+    if context.word.isEmpty {
+        // A shortcut can change the layout before its notification reaches us.
+        let id = currentSourceID()
+        observeSource(id)
+        context.word.english = !isKoreanMode(id)
+    }
     if !shift, let digit = digitForKeyCode[code] { context.word.type(digit); return } // local247, 3시
     // "/" at the start of a line is a slash command (/clear), which is English. Switch now: Enter sends it before a word end.
     if code == Int64(kVK_ANSI_Slash) && !shift && context.word.isEmpty && context.earlier.isEmpty && isKoreanMode() { selectSource(englishID); log("slash command: switched to English") }

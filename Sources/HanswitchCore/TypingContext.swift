@@ -75,7 +75,10 @@ package final class TypingContext {
             return log("word end: kept \(keys), it was just undone")
         }
         let afterEnglish = earlier.last(where: { !$0.isEmpty })?.english == true
-        if !w.isEmpty { log("context: earlierWords=\(earlier.count) afterEnglish=\(afterEnglish) lastReset=\(lastReset)") }
+        if !w.isEmpty, logger != nil {
+            let hint = policy == .rules ? "" : " manual=\(manual)"
+            log("context: earlierWords=\(earlier.count) afterEnglish=\(afterEnglish) lastReset=\(lastReset)\(hint)")
+        }
         guard let text = replacement(keys: keys, koreanMode: koreanMode, afterEnglish: afterEnglish, manual: manual) else {
             startsWithDo = earlier.isEmpty && koreanMode && keys == "do" && end == " "
             earlier.append(w)

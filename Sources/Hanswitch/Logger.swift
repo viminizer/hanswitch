@@ -30,8 +30,7 @@ struct SourceTrace {
 
 var trace = SourceTrace(source: currentSourceID())
 
-func observeSource() {
-    let id = currentSourceID()
+func observeSource(_ id: String = currentSourceID()) {
     let attempt = trace.attempt
     if let message = trace.changed(to: id, now: ProcessInfo.processInfo.systemUptime) {
         if attempt != nil && trace.attempt == nil {

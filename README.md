@@ -26,3 +26,15 @@ Debug output includes typed words. `swift run hanswitch --debug` prints them to 
 - `Sources/HanswitchCore` handles composition, detection, word tracking and learning. Tests can supply dictionary results and inspect proposed edits without sending keystrokes.
 - `Sources/Hanswitch` connects the core to the spell checker, input sources, keyboard events and storage.
 - `Tests` covers core behavior and the macOS integration. The executable and XCTest share regression checks.
+
+## Detection modes
+
+The default detector combines the existing rules with a small offline model. The model compares English and Korean keyboard patterns. It can leave an uncertain word alone, especially on the first word after a confirmed Control+Space or Control+Option+Space switch. Other source changes are logged as external. It can also restore a known English typo typed in Korean mode without changing the spelling.
+
+- `--rules-only` runs the original rules.
+- `--shadow` compares both decisions while the original rules control edits. With `--debug`, disagreements appear as `model:` entries.
+- `--assisted` explicitly selects the default.
+
+Use the same flags with `./run.sh` or `swift run hanswitch`. See [Training](Training/README.md) for reproduction and evaluation. Model training uses public data. The app runs offline without Python.
+
+On a held-out sample of 5,000 English and 5,000 Korean tokens, each tried in both layouts, the rules made 14 unwanted switches and missed 441. Model assistance made 5 unwanted switches and missed 441. These are isolated word decisions on one Mac. Actual typing includes interruptions, personal vocabulary, edits and ambiguous words.

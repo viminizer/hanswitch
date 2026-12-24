@@ -364,9 +364,10 @@ struct SelfChecks {
     }
 }
 
-func test() {
+func test(policy: DetectionPolicy) {
     let checks = SelfChecks { message, file, line in preconditionFailure(message, file: file, line: line) }
     checks.prepare()
+    context.policy = policy
     checks.composition()
     checks.basicDetection()
     checks.wordEditing()

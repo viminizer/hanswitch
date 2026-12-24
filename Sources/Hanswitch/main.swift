@@ -1,13 +1,13 @@
 import Foundation
 import HanswitchCore
 
-let version = "0.2.23"
+let version = "0.2.24"
 let policy: DetectionPolicy = CommandLine.arguments.contains("--rules-only") ? .rules :
-    (CommandLine.arguments.contains("--assisted") ? .assisted : .shadow)
+    (CommandLine.arguments.contains("--shadow") ? .shadow : .assisted)
 umask(0o077)
 if CommandLine.arguments.contains("--version") { print(version); exit(0) }
 if CommandLine.arguments.contains("--evaluate") { evaluate(policy); exit(0) }
-if CommandLine.arguments.contains("--test") { test(); exit(0) }
+if CommandLine.arguments.contains("--test") { test(policy: policy); exit(0) }
 
 if var saved = loadVocabulary(vocabURL) {
     if removeKnownTypos(from: &saved) { saveVocabulary(saved) }

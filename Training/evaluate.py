@@ -27,9 +27,12 @@ def replay(path):
         for number, line in enumerate(stream, 1):
             if line.startswith("context:"):
                 contextual = number + 1
+                # New logs record the actual hint. Infer it for older sessions.
+                if " manual=" in line:
+                    manual = " manual=true" in line
             elif line.startswith("layout changed:"):
                 manual = line.startswith("layout changed: manual")
-            elif line.startswith("reset by "):
+            elif line.startswith(("reset by ", "word end:", "  -> no change", "hanswitch ")):
                 manual = False
             elif line.startswith("word: "):
                 values = dict(re.findall(r"(\w+)=([^ ]+)", line.strip()))
