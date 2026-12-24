@@ -36,3 +36,7 @@ class TrainingTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         train.train()
                     self.assertEqual(output.read_text(), "original")
+                (data / "en-train.txt").write_text("aaaaa\n" * 4)
+                with self.assertRaises(ValueError):
+                    train.train()
+                self.assertEqual(output.read_text(), "original")

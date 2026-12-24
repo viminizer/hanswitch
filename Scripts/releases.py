@@ -47,6 +47,8 @@ def check_refs(lines):
         if ref.startswith("refs/tags/") and subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0:
             sys.exit("Existing release tags must stay in place")
         if not new.strip("0"):
+            if ref == "refs/heads/main":
+                sys.exit("Main must stay in place")
             continue
         if ref.startswith("refs/tags/"):
             commit = git("rev-parse", new + "^{commit}")
@@ -55,10 +57,10 @@ def check_refs(lines):
                 sys.exit("Tag only the matching minor or major release on main")
             if git("cat-file", "-t", new) != "tag" or "\n\n" not in git("cat-file", "tag", new):
                 sys.exit("Release tags need notes")
-        elif ref.startswith("refs/heads/") and old.strip("0"):
-            commits = old + ".." + new
+        elif ref.startswith("refs/heads/"):
+            commits = old + ".." + new if old.strip("0") else new
             if ref == "refs/heads/main":
-                if not ancestor(old, new):
+                if not old.strip("0") or not ancestor(old, new):
                     sys.exit("Main must fast-forward")
                 if git("rev-list", "--merges", commits):
                     sys.exit("Main requires a linear history")

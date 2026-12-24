@@ -26,6 +26,8 @@ The default sample is 1,000 tokens per language with seed 42, tested in both lay
 
 ## Training
 
+Each language needs more than 12,000 nonempty tokens. Both partitions must contain at least two distinct tokens. Training stops before writing weights if a partition or the combined n-gram table is unusable.
+
 ```sh
 python3 Training/train.py
 swift test

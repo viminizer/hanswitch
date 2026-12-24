@@ -20,7 +20,7 @@ reject() {
         echo "Unexpected success: $*" >&2
         exit 1
     fi
-    grep -E 'Invalid version|Tag only|explicit approval|stay in place|need notes|linear history' error
+    grep -E 'Invalid version|Tag only|explicit approval|stay in place|need notes|linear history|Main must' error
 }
 echo 'let version = "0.2.95"' > main.swift
 git add main.swift
@@ -32,6 +32,9 @@ git config core.hooksPath .githooks
 git rm -q main.swift
 commit_version 0.2.97
 git switch -qc feature
+reject git update-ref -d refs/heads/main
+bad=$(git commit-tree HEAD^{tree} -p HEAD -m "no increment")
+reject git update-ref refs/heads/invalid "$bad"
 reject commit_version 0.02.98
 reject commit_version 0.2.97
 reject commit_version 0.3.0

@@ -56,6 +56,8 @@ def train():
             raise ValueError(f'{lang} needs more than {SPLIT} nonempty tokens')
         rng.shuffle(words)
         # Fit the n-gram tables and the classifier on separate sets of tokens.
+        if len(set(words[SPLIT:])) < 2 or len(set(words[:SPLIT])) < 2:
+            raise ValueError(f"{lang} needs distinct tokens in both training partitions")
         corpora.append(words[SPLIT:])
         examples.append(words[:SPLIT])
     table = {g: score for n in (2, 3) for g, score in ratios(*corpora, n).items()}
