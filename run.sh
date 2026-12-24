@@ -3,8 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 
-swiftc -O main.swift -o hanswitch
-./hanswitch --test
+swift build -c release --product hanswitch
+binary="$(swift build -c release --show-bin-path)/hanswitch"
+"$binary" --test
+install -m 755 "$binary" hanswitch.new
+mv hanswitch.new hanswitch
 pkill -x hanswitch || true
 if [[ ${1:-} == --debug ]]; then
     # Debug output contains typed words. Keep it private.

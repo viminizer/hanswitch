@@ -1,4 +1,6 @@
 /hanswitch
-debug.log
+/debug.log
+/.build/
+/.swiftpm/
 
 /test.txt

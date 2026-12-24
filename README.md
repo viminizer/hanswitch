@@ -1,25 +1,28 @@
-# hanswitch
+# Hanswitch
 
-A macOS utility that switches between English (ABC) and Korean (2-Set) when you type a word in the wrong layout.
+Hanswitch switches between ABC and 2-Set Korean on macOS. Type `dkssud` and press Space to get `안녕`. Press Backspace immediately after a switch to undo it.
 
-Type `dkssud` and press Space to get `안녕`. Press Backspace immediately after a conversion to undo it.
+## Build and test
 
-## Build and run
-
-Enable both input sources in macOS and install the Xcode Command Line Tools. From the project directory, run
+Use Swift 5.9 or later on macOS 13 or later. Enable both input sources.
 
 ```sh
-swiftc -O main.swift -o hanswitch
-./hanswitch --test
-./hanswitch
+swift build
+swift test
+swift run hanswitch --test
+swift run hanswitch
 ```
 
-The terminal may need Accessibility and Input Monitoring permissions. Press Ctrl+C to stop.
+The terminal needs Accessibility and Input Monitoring permissions. Run one instance at a time. Press Control+C to stop. The script `./run.sh` builds and checks the release binary before replacing the running instance.
 
-## Privacy and limitations
+## Privacy
 
-Hanswitch monitors keyboard input across apps. It stores learned words and counts in `~/Library/Application Support/hanswitch/vocab.json`. After you undo a conversion, it remembers that choice for 10 minutes in memory.
+The app monitors keyboard input across applications. Learned vocabulary stays in `~/Library/Application Support/hanswitch/vocab.json`. Recent undos remain in memory for ten minutes.
 
-The development script `./run.sh` rebuilds and tests the app, stops existing hanswitch processes, and starts a new one. Debug logging is off by default. Running `./run.sh --debug` prints typed words and saves them in plain text to `debug.log`. Keep the log and vocabulary private.
+Debug output includes typed words. `swift run hanswitch --debug` prints them to the terminal. `./run.sh --debug` also overwrites `debug.log`. Keep these files private.
 
-Hanswitch checks focus before simulating Backspace and typing. It skips conversions when it cannot identify the focused field. Enter sends the last word without converting it.
+## Code
+
+- `Sources/HanswitchCore` handles composition, detection, word tracking and learning. Tests can supply dictionary results and inspect proposed edits without sending keystrokes.
+- `Sources/Hanswitch` connects the core to the spell checker, input sources, keyboard events and storage.
+- `Tests` covers core behavior and the macOS integration. The executable and XCTest share regression checks.
