@@ -40,7 +40,7 @@ The trainer reads only the two public train splits. It reserves 12,000 words per
 
 The generated `Models/Weights.swift` is linked into HanswitchCore and compiled into the executable. Retrain before rebuilding. The result contains aggregate ratios and coefficients. Runtime inference uses Swift and needs no network, Python installation or model downloads.
 
-The Korean score describes the key sequence, not the user's intent. The existing detector supplies dictionary checks, spelling, joined words and context. The model can veto a weak switch. When the keys form incomplete Korean and a known English typo, it restores the typed English keys. It never corrects their spelling. Learned words and recent undos take priority.
+The Korean score describes the key sequence, not the user's intent. The existing detector supplies dictionary checks, spelling, joined words and context. The model can veto a weak switch. When the keys form incomplete Korean and a known English typo, it can restore the typed English keys. It skips this recovery after a Korean word or a manual switch to Korean. Replay infers Korean context in older logs from the previous word count, which may include empty separators. It never corrects their spelling. Learned words and recent undos take priority.
 
 The development policy protects an unrecognized Korean candidate below 0.2, or 0.35 in English context. It protects well-formed Korean above 0.95. For the first word after a confirmed manual switch, it requires a Korean score of at least 0.9 to override English, or at most 0.2 to override Korean for a well-formed word. These are decision thresholds, not calibrated accuracy figures.
 

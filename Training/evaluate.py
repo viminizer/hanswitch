@@ -17,16 +17,19 @@ class Case(NamedTuple):
     keys: str
     expected: str
     line: int = 0
+    after_korean: bool = False
 
 
 def replay(path):
     manual = False
     pending = None
     contextual = -1
+    has_previous = False
     with path.open() as stream:
         for number, line in enumerate(stream, 1):
             if line.startswith("context:"):
                 contextual = number + 1
+                has_previous = bool(re.search(r"earlierWords=[1-9]", line))
                 # New logs record the actual hint. Infer it for older sessions.
                 if " manual=" in line:
                     manual = " manual=true" in line
@@ -37,8 +40,10 @@ def replay(path):
             elif line.startswith("word: "):
                 values = dict(re.findall(r"(\w+)=([^ ]+)", line.strip()))
                 if values.get("mode") in ("en", "ko") and values.get("keys"):
-                    pending = Case(values["mode"], values.get("afterEnglish") == "true",
-                                   manual, values["keys"], "", number)
+                    english = values.get("afterEnglish") == "true"
+                    # Older logs counted empty separators as earlier words.
+                    korean = values.get("afterKorean") == "true" if "afterKorean" in values else has_previous and not english
+                    pending = Case(values["mode"], english, manual, values["keys"], "", number, korean)
                 manual = False
             elif line.startswith("decision: ") and pending:
                 # Enter also consults the detector for learning, but cannot edit sent text.
@@ -59,7 +64,7 @@ def public(split, size):
 
 def measure(binary, cases, historical=False, review=False, policy="rules-only"):
     cases = list(cases)
-    rows = [f"{c.mode}\t{int(c.context)}\t{int(c.manual)}\t{c.keys}\n" for c in cases]
+    rows = [f"{c.mode}\t{'ko' if c.after_korean else int(c.context)}\t{int(c.manual)}\t{c.keys}\n" for c in cases]
     output = subprocess.run([binary, "--evaluate", "--" + policy], input="".join(rows), text=True,
                             capture_output=True, check=True).stdout.splitlines()
     if len(output) != len(rows):

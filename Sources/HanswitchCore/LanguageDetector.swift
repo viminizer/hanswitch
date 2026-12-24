@@ -92,20 +92,21 @@ extension TypingContext {
 
     /// The replacement text if the word belongs to the other language, else nil.
     /// afterEnglish: the word before it on this line is English. A typo there (ths → 손) often makes one Korean syllable.
-    package func replacement(keys: String, koreanMode: Bool, afterEnglish: Bool = false, manual: Bool = false) -> String? {
+    package func replacement(keys: String, koreanMode: Bool, afterEnglish: Bool = false,
+                             afterKorean: Bool = false, manual: Bool = false) -> String? {
         // One key repeated is ㅋㅋㅋ or ㅎㅎ, not English ("zzz" is in the dictionary).
         guard keys.count >= 2, Set(keys.lowercased()).count > 1, keys.contains(where: \.isLetter) else { return nil }
         let ko = compose(keys)
         let enOK = isEnglish(keys)
         let koOK = ko.valid && isWord(ko.text, "ko")
-        log("word: mode=\(koreanMode ? "ko" : "en") keys=\(keys) hangul=\(ko.text) valid=\(ko.valid) enWord=\(enOK) koWord=\(koOK) afterEnglish=\(afterEnglish)")
+        log("word: mode=\(koreanMode ? "ko" : "en") keys=\(keys) hangul=\(ko.text) valid=\(ko.valid) enWord=\(enOK) koWord=\(koOK) afterEnglish=\(afterEnglish) afterKorean=\(afterKorean)")
         let joinedEnglish = !enOK && isTwoEnglishWords(keys)
         func decision(_ text: String?, _ reason: String) -> String? {
             var result = text
             var changed = false
             if policy != .rules, let score = LayoutModel.bundled?.koreanScore(keys) {
                 let candidate = assistedDecision(text, keys: keys, koreanMode: koreanMode, ko: ko,
-                    koOK: koOK, afterEnglish: afterEnglish,
+                    koOK: koOK, afterEnglish: afterEnglish, afterKorean: afterKorean,
                     manual: manual, score: score)
                 changed = candidate != text
                 if policy == .assisted { result = candidate }
@@ -142,13 +143,15 @@ extension TypingContext {
     /// Respect personal words and the existing typo, emoticon and short-word
     /// protections. A manual layout choice matters most on ambiguous first words.
     func assistedDecision(_ proposed: String?, keys: String, koreanMode: Bool, ko: Hangul,
-                          koOK: Bool, afterEnglish: Bool,
+                          koOK: Bool, afterEnglish: Bool, afterKorean: Bool,
                           manual: Bool, score: Double) -> String? {
         if vocab.learned.contains(keys.lowercased()) { return proposed }
         if koreanMode {
             if koOK { return proposed }
             if ko.valid && (score > 0.95 || (manual && score > 0.2)) { return nil }
-            if !ko.valid && englishTypos.contains(keys.lowercased()) { return keys }
+            // A missing jamo can leave the same keys as an English typo.
+            // Only add a switch when the surrounding text and manual choice allow it.
+            if !afterKorean && !manual && !ko.valid && englishTypos.contains(keys.lowercased()) { return keys }
             return proposed
         }
         if !ko.valid || englishTypos.contains(keys.lowercased()) { return proposed }

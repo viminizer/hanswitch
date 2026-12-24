@@ -39,7 +39,7 @@ Debug output includes typed words. `swift run hanswitch --debug` prints them to 
 
 ## Detection modes
 
-The default detector combines the existing rules with a small offline model. The model compares English and Korean keyboard patterns. It can leave an uncertain word alone, especially on the first word after a confirmed Control+Space or Control+Option+Space switch. Other source changes are logged as external. It can also restore a known English typo typed in Korean mode without changing the spelling.
+The default detector combines the existing rules with a small offline model. The model compares English and Korean keyboard patterns. It can leave an uncertain word alone, especially on the first word after a confirmed Control+Space or Control+Option+Space switch. Other source changes are logged as external. It can also restore a known English typo typed in Korean mode without changing the spelling. It skips that recovery after a Korean word or a manual switch to Korean.
 
 - `--rules-only` runs the original rules.
 - `--shadow` compares both decisions while the original rules control edits. With `--debug`, disagreements appear as `model:` entries.

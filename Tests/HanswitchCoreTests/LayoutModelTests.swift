@@ -36,10 +36,13 @@ final class LayoutModelTests: XCTestCase {
     }
 
     func testShadowNeverChangesRules() {
-        for (keys, korean) in [("suv",false), ("waht",true), ("rodldldl",true), ("als",false)] {
-            let original = makeEngine(.rules).replacement(keys: keys, koreanMode: korean, manual: true)
-            XCTAssertEqual(makeEngine(.shadow).replacement(keys: keys, koreanMode: korean, manual: true), original)
-            XCTAssertNotEqual(makeEngine(.assisted).replacement(keys: keys, koreanMode: korean, manual: true), original)
+        for (keys, korean, manual) in [
+            ("suv", false, true), ("waht", true, false),
+            ("rodldldl", true, true), ("als", false, true)
+        ] {
+            let original = makeEngine(.rules).replacement(keys: keys, koreanMode: korean, manual: manual)
+            XCTAssertEqual(makeEngine(.shadow).replacement(keys: keys, koreanMode: korean, manual: manual), original)
+            XCTAssertNotEqual(makeEngine(.assisted).replacement(keys: keys, koreanMode: korean, manual: manual), original)
         }
     }
 
@@ -61,5 +64,36 @@ final class LayoutModelTests: XCTestCase {
         XCTAssertNil(engine.replacement(keys: "cna", koreanMode: true))
         XCTAssertNil(engine.replacement(keys: "suv", koreanMode: false))
         XCTAssertEqual(engine.replacement(keys: "spq", koreanMode: false), "넵")
+    }
+}
+
+extension LayoutModelTests {
+    func testIncompleteKoreanAfterKoreanDoesNotTriggerEnglishTypoRecovery() {
+        let engine = makeEngine(.assisted)
+        var edits: [Edit] = []
+        engine.onEdit = { edits.append($0) }
+        engine.word = Word(typing: "dkssud")
+        engine.onWordEnd(" ")
+        engine.onWordEnd(" ")
+        engine.word = Word(typing: "teh")
+        engine.onWordEnd(" ")
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertNil(engine.lastSwitch)
+        engine.word = Word(typing: "hello")
+        engine.onWordEnd(" ")
+        XCTAssertEqual(edits.map(\.text), ["hello"])
+    }
+
+    func testManualKoreanChoiceOutweighsEnglishTypoRecovery() {
+        let engine = makeEngine(.assisted)
+        XCTAssertEqual(makeEngine(.shadow).replacement(keys: "waht", koreanMode: true, manual: true),
+                       makeEngine(.rules).replacement(keys: "waht", koreanMode: true, manual: true))
+        engine.manualLayout = true
+        engine.word = Word(typing: "waht")
+        engine.onWordEnd(" ")
+        XCTAssertNil(engine.lastSwitch)
+        XCTAssertNil(engine.manualLayout)
+        engine.reset("enter")
+        XCTAssertEqual(engine.replacement(keys: "waht", koreanMode: true), "waht")
     }
 }

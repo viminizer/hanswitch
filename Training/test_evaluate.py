@@ -48,3 +48,17 @@ decision: action=keep reason=sample
 """)
             first, = replay(path)
             self.assertFalse(first.manual)
+
+    def test_korean_context_uses_explicit_hint_when_available(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "example.log"
+            path.write_text("""context: earlierWords=2
+word: mode=ko keys=abc afterEnglish=false
+decision: action=keep reason=sample
+context: earlierWords=1
+word: mode=ko keys=abc afterEnglish=false afterKorean=false
+decision: action=keep reason=sample
+""")
+            older, explicit = replay(path)
+            self.assertTrue(older.after_korean)
+            self.assertFalse(explicit.after_korean)
