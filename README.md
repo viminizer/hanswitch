@@ -38,3 +38,11 @@ The default detector combines the existing rules with a small offline model. The
 Use the same flags with `./run.sh` or `swift run hanswitch`. See [Training](Training/README.md) for reproduction and evaluation. Model training uses public data. The app runs offline without Python.
 
 On a held-out sample of 5,000 English and 5,000 Korean tokens, each tried in both layouts, the rules made 14 unwanted switches and missed 441. Model assistance made 5 unwanted switches and missed 441. These are isolated word decisions on one Mac. Actual typing includes interruptions, personal vocabulary, edits and ambiguous words.
+
+## Local releases
+
+Enable the repository hooks once with `git config --local core.hooksPath .githooks`. Run `bash Scripts/test-releases.sh` to test them in a temporary repository.
+
+Increment the patch in `Sources/Hanswitch/main.swift` on every commit, including documentation changes. After patch 99, increment the minor and reset the patch to zero. A major release needs explicit approval.
+
+Merge with `git merge --ff-only` on main. The post-merge hook tags each new minor or major release locally. Its annotation lists commit subjects since the previous tag. Run `python3 Scripts/releases.py release` to retry an interrupted tagging step. Read the latest notes with `git tag -l --format='%(contents)' "$(git describe --tags --abbrev=0)"`.

@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0
+exec python3 Scripts/releases.py release
