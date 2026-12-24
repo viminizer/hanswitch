@@ -56,14 +56,19 @@ def check_refs(lines):
             if git("cat-file", "-t", new) != "tag" or "\n\n" not in git("cat-file", "tag", new):
                 sys.exit("Release tags need notes")
         elif ref.startswith("refs/heads/") and old.strip("0"):
-            if ancestor(old, new):
-                commits = old + ".." + new
-                if ref == "refs/heads/main" and git("rev-list", "--merges", commits):
+            commits = old + ".." + new
+            if ref == "refs/heads/main":
+                if not ancestor(old, new):
+                    sys.exit("Main must fast-forward")
+                if git("rev-list", "--merges", commits):
                     sys.exit("Main requires a linear history")
-                for commit in git("rev-list", "--first-parent", commits).splitlines():
-                    check_step(commit)
-            elif ref == "refs/heads/main":
-                sys.exit("Main must fast-forward")
+                introduced = git("rev-list", commits)
+            else:
+                # Also check replacements made by amend, rebase or a forced update.
+                introduced = git("rev-list", commits, "--not", "main")
+            for commit in introduced.splitlines():
+                check_step(commit)
+
 
 
 def release():

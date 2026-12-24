@@ -7,6 +7,7 @@ from pathlib import Path
 
 from prepare import DATA
 
+SPLIT = 12000
 OUTPUT = DATA.parents[1] / "Models" / "Weights.swift"
 
 
@@ -51,11 +52,15 @@ def train():
     corpora, examples = [], []
     for lang in ("en", "ko"):
         words = (DATA / f"{lang}-train.txt").read_text().splitlines()
+        if len(words) <= SPLIT or any(not word.strip() for word in words):
+            raise ValueError(f'{lang} needs more than {SPLIT} nonempty tokens')
         rng.shuffle(words)
         # Fit the n-gram tables and the classifier on separate sets of tokens.
-        corpora.append(words[12000:])
-        examples.append(words[:12000])
+        corpora.append(words[SPLIT:])
+        examples.append(words[:SPLIT])
     table = {g: score for n in (2, 3) for g, score in ratios(*corpora, n).items()}
+    if not table:
+        raise ValueError("Insufficient repeated n-grams for training")
     rows = [(features(word, table), label)
             for label, words in enumerate(examples) for word in words]
     rng.shuffle(rows)

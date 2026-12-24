@@ -37,6 +37,11 @@ reject commit_version 0.2.97
 reject commit_version 0.3.0
 commit_version 0.2.98
 reject git tag v0.2.98
+echo 'let version = "0.3.0"' > Sources/Hanswitch/main.swift
+git add Sources/Hanswitch/main.swift
+reject git commit --amend -qm invalid
+git restore --source=HEAD --worktree --staged Sources/Hanswitch/main.swift
+git commit --amend -qm "change 0.2.98 amended"
 commit_version 0.2.99
 commit_version 0.3.0
 reject git tag v0.3.0
