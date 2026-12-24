@@ -34,7 +34,7 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
     let pending = context.lastSwitch
     context.lastSwitch = nil // any key other than an immediate backspace keeps the switch
     let flags = event.flags
-    if debug, let shortcut = switchShortcut(code, flags),
+    if let shortcut = switchShortcut(code, flags),
        event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
         manualSwitch(shortcut)
     }
@@ -66,13 +66,11 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
 
 
 func startMonitoring() {
-    if debug {
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
-            object: nil, queue: .main
-        ) { _ in observeSource() }
-        log("layout at startup: \(trace.source)")
-    }
+    DistributedNotificationCenter.default().addObserver(
+        forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+        object: nil, queue: .main
+    ) { _ in observeSource() }
+    log("layout at startup: \(trace.source)")
 
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
         object: nil, queue: .main) { _ in cancelForFocusChange() }

@@ -9,6 +9,8 @@ package struct Edit {
 }
 
 package final class TypingContext {
+    package var policy = DetectionPolicy.rules
+    package var manualLayout: Bool? // true for Korean, consumed at the next word boundary
     /// The word being typed.
     package var word = Word()
     /// The words before it on this line, each followed by one end key. Backspace over that key picks the word back up.
@@ -46,6 +48,7 @@ package final class TypingContext {
         word = Word()
         earlier = []
         lastSwitch = nil
+        manualLayout = nil
         onReset?()
         startsWithDo = false
         lastReset = why
@@ -53,6 +56,8 @@ package final class TypingContext {
 
     package func onWordEnd(_ end: String) {
         let w = word
+        let manual = manualLayout == !w.english
+        if !w.isEmpty { manualLayout = nil }
         word = Word()
         // Judge the word by what is on screen, not the current mode: backspace may have picked
         // up an English word while in Korean mode (using 소 → backspace back into using).
@@ -71,7 +76,7 @@ package final class TypingContext {
         }
         let afterEnglish = earlier.last(where: { !$0.isEmpty })?.english == true
         if !w.isEmpty { log("context: earlierWords=\(earlier.count) afterEnglish=\(afterEnglish) lastReset=\(lastReset)") }
-        guard let text = replacement(keys: keys, koreanMode: koreanMode, afterEnglish: afterEnglish) else {
+        guard let text = replacement(keys: keys, koreanMode: koreanMode, afterEnglish: afterEnglish, manual: manual) else {
             startsWithDo = earlier.isEmpty && koreanMode && keys == "do" && end == " "
             earlier.append(w)
             if !koreanMode { notePending(keys) }

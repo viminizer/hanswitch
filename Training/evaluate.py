@@ -54,10 +54,10 @@ def public(split, size):
                 yield Case(mode, False, False, keys, "keep" if mode == lang else "switch")
 
 
-def measure(binary, cases, historical=False, review=False):
+def measure(binary, cases, historical=False, review=False, policy="rules-only"):
     cases = list(cases)
     rows = [f"{c.mode}\t{int(c.context)}\t{int(c.manual)}\t{c.keys}\n" for c in cases]
-    output = subprocess.run([binary, "--evaluate"], input="".join(rows), text=True,
+    output = subprocess.run([binary, "--evaluate", "--" + policy], input="".join(rows), text=True,
                             capture_output=True, check=True).stdout.splitlines()
     if len(output) != len(rows):
         raise ValueError("unexpected number of evaluation results")
@@ -72,7 +72,7 @@ def measure(binary, cases, historical=False, review=False):
         counts[f"{case.mode} {case.expected} -> {action}"] += 1
         if review and action != case.expected:
             print("review line", case.line, case.expected, "->", action)
-    print("Historical agreement" if historical else "Expected vs predicted", dict(sorted(counts.items())))
+    print(policy, "Historical agreement" if historical else "Expected vs predicted", dict(sorted(counts.items())))
     if times:
         times.sort()
         print("n", len(times), "p50 us", times[len(times)//2]//1000, "p95 us", times[len(times)*95//100]//1000)
@@ -81,6 +81,7 @@ def measure(binary, cases, historical=False, review=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / ".build/release/hanswitch")
+    parser.add_argument("--policy", choices=["rules-only", "shadow", "assisted"], default="rules-only")
     parser.add_argument("--log", type=Path, action="append")
     parser.add_argument("--review", action="store_true", help="Show differing line numbers only")
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
@@ -89,6 +90,6 @@ if __name__ == "__main__":
     if args.log:
         for path in args.log:
             print(path.name)
-            measure(args.binary, replay(path), True, args.review)
+            measure(args.binary, replay(path), True, args.review, args.policy)
     else:
-        measure(args.binary, public(args.split, args.size))
+        measure(args.binary, public(args.split, args.size), policy=args.policy)

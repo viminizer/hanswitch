@@ -2,8 +2,9 @@ import Foundation
 import HanswitchCore
 
 /// Read isolated decisions from stdin. Never start the event tap or load saved vocabulary.
-func evaluate() {
+func evaluate(_ policy: DetectionPolicy) {
     let engine = TypingContext(isWord: isWord, suggestions: spellingSuggestions)
+    engine.policy = policy
     while let line = readLine() {
         let fields = line.split(separator: "\t")
         guard fields.count == 4, ["en", "ko"].contains(fields[0]),
@@ -15,7 +16,7 @@ func evaluate() {
         }
         let keys = String(fields[3])
         let start = DispatchTime.now().uptimeNanoseconds
-        let result = engine.replacement(keys: keys, koreanMode: fields[0] == "ko", afterEnglish: fields[1] == "1")
+        let result = engine.replacement(keys: keys, koreanMode: fields[0] == "ko", afterEnglish: fields[1] == "1", manual: fields[2] == "1")
         let elapsed = DispatchTime.now().uptimeNanoseconds - start
         print(result == nil ? "keep" : "switch", elapsed)
     }

@@ -92,7 +92,7 @@ extension TypingContext {
 
     /// The replacement text if the word belongs to the other language, else nil.
     /// afterEnglish: the word before it on this line is English. A typo there (ths → 손) often makes one Korean syllable.
-    package func replacement(keys: String, koreanMode: Bool, afterEnglish: Bool = false) -> String? {
+    package func replacement(keys: String, koreanMode: Bool, afterEnglish: Bool = false, manual: Bool = false) -> String? {
         // One key repeated is ㅋㅋㅋ or ㅎㅎ, not English ("zzz" is in the dictionary).
         guard keys.count >= 2, Set(keys.lowercased()).count > 1, keys.contains(where: \.isLetter) else { return nil }
         let ko = compose(keys)
@@ -101,8 +101,18 @@ extension TypingContext {
         log("word: mode=\(koreanMode ? "ko" : "en") keys=\(keys) hangul=\(ko.text) valid=\(ko.valid) enWord=\(enOK) koWord=\(koOK) afterEnglish=\(afterEnglish)")
         let joinedEnglish = !enOK && isTwoEnglishWords(keys)
         func decision(_ text: String?, _ reason: String) -> String? {
-            log("decision: action=\(text == nil ? "keep" : "switch") reason=\(reason) joinedEnglish=\(joinedEnglish)")
-            return text
+            var result = text
+            var changed = false
+            if policy != .rules, let score = LayoutModel.bundled?.koreanScore(keys) {
+                let candidate = assistedDecision(text, keys: keys, koreanMode: koreanMode, ko: ko,
+                    koOK: koOK, afterEnglish: afterEnglish,
+                    manual: manual, score: score)
+                changed = candidate != text
+                if policy == .assisted { result = candidate }
+            }
+            log("decision: action=\(result == nil ? "keep" : "switch") reason=\(changed && policy == .assisted ? "model" : reason) joinedEnglish=\(joinedEnglish)")
+            if changed { log("model: disagreement policy=\(policy) manual=\(manual)") }
+            return result
         }
         if koreanMode {
             if isOrdinal(keys.lowercased()) { return decision(keys, "English ordinal") }
@@ -121,5 +131,29 @@ extension TypingContext {
         // Any well-formed Hangul counts, so names (홍길동) switch too. English rarely forms whole syllables.
         if afterEnglish && ko.text.count == 1 { return decision(nil, "one syllable after English") }
         return decision(ko.text, "complete Hangul")
+    }
+}
+
+package enum DetectionPolicy {
+    case rules, shadow, assisted
+}
+
+extension TypingContext {
+    /// Respect personal words and the existing typo, emoticon and short-word
+    /// protections. A manual layout choice matters most on ambiguous first words.
+    func assistedDecision(_ proposed: String?, keys: String, koreanMode: Bool, ko: Hangul,
+                          koOK: Bool, afterEnglish: Bool,
+                          manual: Bool, score: Double) -> String? {
+        if vocab.learned.contains(keys.lowercased()) { return proposed }
+        if koreanMode {
+            if koOK { return proposed }
+            if ko.valid && (score > 0.95 || (manual && score > 0.2)) { return nil }
+            if !ko.valid && englishTypos.contains(keys.lowercased()) { return keys }
+            return proposed
+        }
+        if !ko.valid || englishTypos.contains(keys.lowercased()) { return proposed }
+        if manual && score < 0.9 { return nil }
+        if !koOK && score < (afterEnglish ? 0.35 : 0.2) { return nil }
+        return proposed
     }
 }

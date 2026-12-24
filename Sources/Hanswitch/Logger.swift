@@ -28,11 +28,17 @@ struct SourceTrace {
     }
 }
 
-var trace = SourceTrace(source: debug ? currentSourceID() : "")
+var trace = SourceTrace(source: currentSourceID())
 
 func observeSource() {
     let id = currentSourceID()
-    if let message = trace.changed(to: id, now: ProcessInfo.processInfo.systemUptime) { log(message) }
+    let attempt = trace.attempt
+    if let message = trace.changed(to: id, now: ProcessInfo.processInfo.systemUptime) {
+        if attempt != nil && trace.attempt == nil {
+            context.manualLayout = id == koreanID
+        }
+        log(message)
+    }
 }
 
 func manualSwitch(_ shortcut: String) {

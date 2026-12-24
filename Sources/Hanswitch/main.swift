@@ -1,10 +1,12 @@
 import Foundation
 import HanswitchCore
 
-let version = "0.2.22"
+let version = "0.2.23"
+let policy: DetectionPolicy = CommandLine.arguments.contains("--rules-only") ? .rules :
+    (CommandLine.arguments.contains("--assisted") ? .assisted : .shadow)
 umask(0o077)
 if CommandLine.arguments.contains("--version") { print(version); exit(0) }
-if CommandLine.arguments.contains("--evaluate") { evaluate(); exit(0) }
+if CommandLine.arguments.contains("--evaluate") { evaluate(policy); exit(0) }
 if CommandLine.arguments.contains("--test") { test(); exit(0) }
 
 if var saved = loadVocabulary(vocabURL) {
@@ -12,6 +14,7 @@ if var saved = loadVocabulary(vocabURL) {
     context.vocab = saved
     context.saveVocabulary = saveVocabulary
 }
+context.policy = policy
 context.onEdit = retype
 context.onReset = { undoFocus = nil }
 setvbuf(stdout, nil, _IOLBF, 0)
