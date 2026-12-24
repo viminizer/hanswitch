@@ -1018,7 +1018,7 @@ func test() {
 
 // MARK: - Main
 
-let version = "0.2.19"
+let version = "0.2.20"
 umask(0o077)
 if CommandLine.arguments.contains("--version") { print(version); exit(0) }
 if CommandLine.arguments.contains("--test") { test(); exit(0) }
