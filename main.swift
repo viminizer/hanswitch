@@ -275,7 +275,16 @@ func selectSource(_ id: String) -> Bool {
     guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource], let src = list.first else {
         return false
     }
-    return TISSelectInputSource(src) == noErr
+    if debug {
+        observeSource()
+        if id != trace.source { trace.automatic = (id, ProcessInfo.processInfo.systemUptime + 0.5) }
+    }
+    let selected = TISSelectInputSource(src) == noErr
+    if debug {
+        if !selected { trace.automatic = nil }
+        observeSource()
+    }
+    return selected
 }
 
 // MARK: - Typing
@@ -505,6 +514,63 @@ var lastReset = "startup"
 let debug = CommandLine.arguments.contains("--debug")
 func log(_ s: @autoclosure () -> String) { if debug { print(s()) } }
 
+// macOS reports the selected source, but doesn't say who selected it.
+struct SourceTrace {
+    var source: String
+    var automatic: (id: String, until: TimeInterval)?
+    var attempt: Int?
+    var sequence = 0
+
+    mutating func changed(to id: String, now: TimeInterval) -> String? {
+        guard id != source else { return nil }
+        let origin: String
+        if let automatic, automatic.id == id, now <= automatic.until {
+            origin = "hanswitch"
+        } else if let attempt {
+            origin = "manual #\(attempt)"
+            self.attempt = nil
+        } else {
+            origin = "external"
+        }
+        automatic = nil
+        defer { source = id }
+        return "layout changed: \(origin) from=\(source) to=\(id)"
+    }
+}
+
+var trace = SourceTrace(source: debug ? currentSourceID() : "")
+
+func observeSource() {
+    let id = currentSourceID()
+    if let message = trace.changed(to: id, now: ProcessInfo.processInfo.systemUptime) { log(message) }
+}
+
+func manualSwitch(_ shortcut: String) {
+    observeSource()
+    if let previous = trace.attempt { log("manual switch #\(previous): superseded") }
+    trace.sequence += 1
+    let number = trace.sequence
+    trace.attempt = number
+    log("manual switch #\(number): shortcut=\(shortcut) from=\(trace.source)")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        guard trace.attempt == number else { return }
+        observeSource()
+        if trace.attempt == number {
+            trace.attempt = nil
+            log("manual switch #\(number): no change observed within 500 ms")
+        }
+    }
+}
+
+func switchShortcut(_ code: Int64, _ flags: CGEventFlags) -> String? {
+    guard code == Int64(kVK_Space) else { return nil }
+    switch flags.intersection([.maskControl, .maskAlternate, .maskCommand, .maskShift]) {
+    case .maskControl: return "ctrl+space"
+    case [.maskControl, .maskAlternate]: return "ctrl+option+space"
+    default: return nil
+    }
+}
+
 func reset(_ why: String) {
     if !word.isEmpty || !earlier.isEmpty { log("reset by \(why): dropped \(word.keys) earlierWords=\(earlier.count)") }
     word = Word()
@@ -628,6 +694,10 @@ func handle(_ type: CGEventType, _ event: CGEvent) {
     let pending = lastSwitch
     lastSwitch = nil // any key other than an immediate backspace keeps the switch
     let flags = event.flags
+    if debug, let shortcut = switchShortcut(code, flags),
+       event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+        manualSwitch(shortcut)
+    }
     if code == Int64(kVK_Return) || code == Int64(kVK_ANSI_KeypadEnter) { return onEnter() } // also Cmd/Shift+Enter
     if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
         dropPendingWords("shortcut") // Cmd+Z, Option+Backspace... may be fixing a typo
@@ -930,17 +1000,38 @@ func test() {
     precondition(active === current && current.held.count == 1)
     handle(.leftMouseDown, click)
     precondition(active == nil && lastSwitch == nil && earlier.isEmpty)
+    precondition(switchShortcut(Int64(kVK_Space), .maskControl) == "ctrl+space")
+    precondition(switchShortcut(Int64(kVK_Space), [.maskControl, .maskAlternate]) == "ctrl+option+space")
+    precondition(switchShortcut(Int64(kVK_Space), [.maskCommand, .maskControl]) == nil)
+    precondition(switchShortcut(Int64(kVK_ANSI_F), .maskControl) == nil)
+    var sample = SourceTrace(source: englishID)
+    sample.attempt = 1
+    precondition(sample.changed(to: englishID, now: 0) == nil && sample.attempt == 1)
+    precondition(sample.changed(to: koreanID, now: 0)?.contains("manual #1") == true)
+    precondition(sample.attempt == nil && sample.changed(to: koreanID, now: 0) == nil)
+    sample.automatic = (englishID, 1)
+    precondition(sample.changed(to: englishID, now: 0)?.contains("hanswitch") == true)
+    sample.automatic = (koreanID, 1)
+    precondition(sample.changed(to: koreanID, now: 2)?.contains("external") == true)
     print("all tests passed")
 }
 
 // MARK: - Main
 
-let version = "0.2.18"
+let version = "0.2.19"
 umask(0o077)
 if CommandLine.arguments.contains("--version") { print(version); exit(0) }
 if CommandLine.arguments.contains("--test") { test(); exit(0) }
 if removeKnownTypos(from: &vocab) { saveVocabulary() }
 setvbuf(stdout, nil, _IOLBF, 0) // flush each line, so `| tee` shows the log live
+
+if debug {
+    DistributedNotificationCenter.default().addObserver(
+        forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+        object: nil, queue: .main
+    ) { _ in observeSource() }
+    log("layout at startup: \(trace.source)")
+}
 
 NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
     object: nil, queue: .main) { _ in cancelForFocusChange() }
