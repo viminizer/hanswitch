@@ -54,7 +54,14 @@ final class Retype {
     private var pressed: Set<Int64> = []
     var posted = false
     private var confirmation = LayoutCheck()
-    init(_ focus: Focus) { self.focus = focus }
+    private var followUp: TextAnchor?
+    private let started = ProcessInfo.processInfo.systemUptime
+    private var lastPress = ProcessInfo.processInfo.systemUptime
+
+    init(_ focus: Focus, followUp: TextAnchor? = nil) {
+        self.focus = focus
+        self.followUp = followUp
+    }
 
     func hold(_ event: CGEvent) -> Bool {
         let key = event.getIntegerValueField(.keyboardEventKeycode)
@@ -64,6 +71,7 @@ final class Retype {
         } else if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
             pressed.insert(key)
         }
+        if event.type == .keyDown { lastPress = ProcessInfo.processInfo.systemUptime }
         held.append(event.copy() ?? event)
         return true
     }
@@ -125,10 +133,75 @@ final class Retype {
         }
     }
 
+    // If a letter is still down at the separator, its release may be behind
+    // the separator or still on the way. Consume it with the original press.
+    func consumeEvents(_ count: Int) {
+        var open: Set<Int64> = []
+        for event in held.prefix(count) {
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            if event.type == .keyDown { open.insert(code) } else { open.remove(code) }
+        }
+        held.removeFirst(count)
+        held.removeAll { event in
+            event.type == .keyUp && open.remove(event.getIntegerValueField(.keyboardEventKeycode)) != nil
+        }
+        pressed.subtract(open)
+        canceledKeys.formUnion(open)
+    }
+
+    func replayPlan(expired: Bool) -> KittyReplay {
+        guard followUp != nil else { return .passThrough }
+        return KittyReplay.plan(held, expired: expired)
+    }
+
+    @discardableResult
+    func commitFollowUp(_ plan: KittyReplay, at current: TextAnchor?, send: (String) -> Void) -> Bool {
+        guard let anchor = followUp, current == anchor,
+              case let .word(keys, text, count) = plan,
+              plan == replayPlan(expired: false) else { return false }
+        consumeEvents(count)
+        context.lastSwitch = nil
+        undoAnchor = nil
+        previousAnchor = wordAnchor
+        wordAnchor = anchor
+        context.earlier.append(Word(done: [keys]))
+        send(text)
+        log("kitty: composed buffered Korean word")
+        return true
+    }
+
+    func resumeTyping(_ target: String) {
+        guard followUp != nil, !held.isEmpty else { return confirm(target) }
+        let now = ProcessInfo.processInfo.systemUptime
+        let plan = replayPlan(expired: now - lastPress >= 0.18 || now - started >= 0.65)
+        switch plan {
+        case .passThrough:
+            followUp = nil
+            confirm(target)
+        case .pending:
+            after(0.015) { self.resumeTyping(target) }
+        case let .word(keys, _, _):
+            guard context.replacement(keys: keys, koreanMode: true, afterKorean: true) == nil else {
+                followUp = nil
+                return confirm(target)
+            }
+            use(englishID) {
+                guard active === self, currentSourceID() == englishID else { return self.finish(failed: true) }
+                let sent = self.commitFollowUp(plan, at: TextAnchor.current()) { text in
+                    for ch in text { post(to: self.focus.pid, text: String(ch)) }
+                }
+                guard sent else { return cancelForFocusChange() }
+                self.confirmation = LayoutCheck()
+                self.after(0.03) { self.resumeTyping(target) }
+            }
+        }
+    }
+
     // Only retry the layout. The text is already on screen.
     func confirm(_ target: String) {
         switch confirmation.next(matchesTarget: currentSourceID() == target) {
         case .ready:
+            if followUp != nil && !held.isEmpty { return resumeTyping(target) }
             finish()
             return log("source after switch: \(target)")
         case .failed:
@@ -168,7 +241,8 @@ func retype(_ request: Edit) {
           !phrase || wordAnchor?.focus == start.focus else {
         return cancelForFocusChange()
     }
-    let edit = Retype(start.focus)
+    let canCompose = start.kittyPlaceholder && request.toKorean && request.undoing == nil
+    let edit = Retype(start.focus, followUp: canCompose ? start : nil)
     active = edit
     undoAnchor = request.undoing == nil ? start : nil
     let target = request.toKorean ? koreanID : englishID
@@ -181,7 +255,7 @@ func retype(_ request: Edit) {
         for ch in request.text + request.end { post(to: start.focus.pid, text: String(ch)) }
         edit.posted = true
         if let undoing = request.undoing { context.rejected.remember(undoing) }
-        edit.after(0.03) { edit.confirm(target) }
+        edit.after(0.03) { edit.resumeTyping(target) }
     }
 
     edit.after(1) { edit.finish(failed: true) }

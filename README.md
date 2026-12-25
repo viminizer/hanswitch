@@ -25,6 +25,8 @@ Before editing or undoing a switch, Hanswitch checks the original field, caret p
 
 Kitty can report an empty terminal view with a fixed caret and no readable text range. Only in that view, Hanswitch uses the tracked keystrokes for correction and immediate undo. It checks that the same kitty process, window and field still have focus and that the layout is supported. It cannot detect a program rewriting the line or moving the cursor independently. It does not read terminal output or require remote control.
 
+When a Korean word starts during a correction in kitty, Hanswitch can compose the queued letters directly and send the completed word with its separator. This can briefly delay the next word on screen. If typing pauses for 180 ms or the edit reaches 650 ms without a separator, Hanswitch falls back to ordinary key replay. It also uses ordinary replay for edits, shortcuts and incomplete Hangul.
+
 ## Privacy
 
 The app monitors keyboard input across applications. Learned vocabulary stays in `~/Library/Application Support/hanswitch/vocab.json`. Recent undos remain in memory for ten minutes.
